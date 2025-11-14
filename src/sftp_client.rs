@@ -11,10 +11,12 @@ use rustyline::Helper;
 use ssh2::Session;
 use std::net::TcpStream;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 /// Commands completer for rustyline
 struct SftpCompleter {
     commands: Vec<String>,
+    remote_files: Arc<Mutex<Vec<String>>>,
 }
 
 impl SftpCompleter {
@@ -44,6 +46,7 @@ impl SftpCompleter {
                 "exit".to_string(),
                 "bye".to_string(),
             ],
+            remote_files: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -59,8 +62,11 @@ impl rustyline::completion::Completer for SftpCompleter {
     ) -> rustyline::Result<(usize, Vec<Pair>)> {
         let line_prefix = &line[..pos];
 
-        // If we're at the start or after whitespace, complete command
-        if line_prefix.is_empty() || !line_prefix.contains(char::is_whitespace) {
+        // Parse the command and argument
+        let parts: Vec<&str> = line_prefix.split_whitespace().collect();
+        
+        // If we're at the start or completing the command itself
+        if parts.is_empty() || (parts.len() == 1 && !line_prefix.ends_with(char::is_whitespace)) {
             let candidates: Vec<Pair> = self.commands
                 .iter()
                 .filter(|cmd| cmd.starts_with(line_prefix))
@@ -70,6 +76,37 @@ impl rustyline::completion::Completer for SftpCompleter {
                 })
                 .collect();
             Ok((0, candidates))
+        } else if parts.len() >= 1 {
+            // We're completing an argument (file/directory name)
+            let command = parts[0];
+            
+            // Commands that work with remote files/directories
+            let remote_commands = ["cd", "get", "download", "delete", "rm", "rename", "mv", "rmdir", "ls", "list", "stat"];
+            
+            if remote_commands.contains(&command) {
+                // Get the partial filename being typed
+                let arg_start = if parts.len() > 1 {
+                    line_prefix.rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0)
+                } else {
+                    pos
+                };
+                let partial = &line_prefix[arg_start..];
+                
+                // Get remote files from cache
+                if let Ok(remote_files) = self.remote_files.lock() {
+                    let candidates: Vec<Pair> = remote_files
+                        .iter()
+                        .filter(|file| file.starts_with(partial))
+                        .map(|file| Pair {
+                            display: file.clone(),
+                            replacement: file.clone(),
+                        })
+                        .collect();
+                    return Ok((arg_start, candidates));
+                }
+            }
+            
+            Ok((pos, vec![]))
         } else {
             Ok((pos, vec![]))
         }
@@ -157,9 +194,10 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
         .unwrap_or_else(|_| "/".to_string());
 
     // Setup rustyline with completion
-    let helper = SftpCompleter::new();
+    let completer = SftpCompleter::new();
+    let remote_files_ref = Arc::clone(&completer.remote_files);
     let mut rl: Editor<SftpCompleter, FileHistory> = Editor::new()?;
-    rl.set_helper(Some(helper));
+    rl.set_helper(Some(completer));
 
     // Load history
     let history_path = get_history_path();
@@ -197,6 +235,20 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
 
                         match sftp.readdir(Path::new(&target_path)) {
                             Ok(files) => {
+                                // Extract filenames for completion cache
+                                let filenames: Vec<String> = files.iter()
+                                    .filter_map(|(path, _)| {
+                                        path.file_name()
+                                            .and_then(|n| n.to_str())
+                                            .map(|s| s.to_string())
+                                    })
+                                    .collect();
+                                
+                                // Update completion cache
+                                if let Ok(mut remote) = remote_files_ref.lock() {
+                                    *remote = filenames;
+                                }
+                                
                                 for (path, stat) in files {
                                     // Extract just the filename, not the full path
                                     let filename = path.file_name()
@@ -240,6 +292,20 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                         Ok(resolved) => {
                                             current_dir = resolved.display().to_string();
                                             println!("{}", format!("Changed directory to {}", current_dir).green());
+                                            
+                                            // Update completion cache with new directory contents
+                                            if let Ok(files) = sftp.readdir(Path::new(&current_dir)) {
+                                                let filenames: Vec<String> = files.iter()
+                                                    .filter_map(|(path, _)| {
+                                                        path.file_name()
+                                                            .and_then(|n| n.to_str())
+                                                            .map(|s| s.to_string())
+                                                    })
+                                                    .collect();
+                                                if let Ok(mut remote) = remote_files_ref.lock() {
+                                                    *remote = filenames;
+                                                }
+                                            }
                                         }
                                         Err(e) => eprintln!("{}", format!("Error resolving path: {}", e).red()),
                                     }

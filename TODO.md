@@ -56,12 +56,12 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 ### ✅ 5. Auto-complétion
 - [x] Implémenter `Completer` trait de `rustyline`
 - [x] Auto-complétion des commandes (help, ls, cd, etc.)
+- [x] Auto-complétion des chemins distants (cache du dernier `ls`)
 - [ ] Auto-complétion des chemins locaux
-- [ ] Auto-complétion des chemins distants (cache du dernier `ls`)
 - [x] Support de la touche Tab
 
 **Crate utilisée :** `rustyline` avec custom `Completer`
-**Note :** Auto-complétion de base des commandes implémentée. Les chemins locaux/distants pourront être ajoutés plus tard.
+**Note :** Auto-complétion des commandes et fichiers/répertoires distants implémentée. Le cache est mis à jour automatiquement après chaque `ls` ou `cd`. Les chemins locaux pourront être ajoutés plus tard.
 
 ### ⭐ 6. Barres de progression pour transfers
 - [ ] Intégrer `indicatif` pour les progress bars
