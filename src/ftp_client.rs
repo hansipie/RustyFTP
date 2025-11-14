@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use owo_colors::OwoColorize;
 use std::io::{self, BufRead, Write};
 use suppaftp::{FtpStream, FtpError};
 
@@ -19,14 +20,14 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
         ftp
     };
 
-    println!("Connected successfully!");
+    println!("{}", "Connected successfully!".green());
     println!("Type 'help' for available commands");
 
     let stdin = io::stdin();
     let mut reader = stdin.lock();
 
     loop {
-        print!("ftp> ");
+        print!("{}", "ftp> ".cyan());
         io::stdout().flush()?;
 
         let mut input = String::new();
@@ -48,51 +49,56 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                 match ftp.list(parts.get(1).copied()) {
                     Ok(files) => {
                         for file in files {
-                            println!("{}", file);
+                            // Try to detect if it's a directory (starts with 'd' in Unix permissions)
+                            if file.starts_with('d') {
+                                println!("{}", file.blue());
+                            } else {
+                                println!("{}", file);
+                            }
                         }
                     }
-                    Err(e) => eprintln!("Error listing files: {}", e),
+                    Err(e) => eprintln!("{}", format!("Error listing files: {}", e).red()),
                 }
             }
             "pwd" => {
                 match ftp.pwd() {
                     Ok(path) => println!("{}", path),
-                    Err(e) => eprintln!("Error getting current directory: {}", e),
+                    Err(e) => eprintln!("{}", format!("Error getting current directory: {}", e).red()),
                 }
             }
             "cd" => {
                 if parts.len() < 2 {
-                    eprintln!("Usage: cd <directory>");
+                    eprintln!("{}", "Usage: cd <directory>".red());
                     continue;
                 }
                 match ftp.cwd(parts[1]) {
-                    Ok(_) => println!("Changed directory to {}", parts[1]),
-                    Err(e) => eprintln!("Error changing directory: {}", e),
+                    Ok(_) => println!("{}", format!("Changed directory to {}", parts[1]).green()),
+                    Err(e) => eprintln!("{}", format!("Error changing directory: {}", e).red()),
                 }
             }
             "mkdir" => {
                 if parts.len() < 2 {
-                    eprintln!("Usage: mkdir <directory>");
+                    eprintln!("{}", "Usage: mkdir <directory>".red());
                     continue;
                 }
                 match ftp.mkdir(parts[1]) {
-                    Ok(_) => println!("Created directory {}", parts[1]),
-                    Err(e) => eprintln!("Error creating directory: {}", e),
+                    Ok(_) => println!("{}", format!("Created directory {}", parts[1]).green()),
+                    Err(e) => eprintln!("{}", format!("Error creating directory: {}", e).red()),
                 }
             }
             "rmdir" => {
                 if parts.len() < 2 {
-                    eprintln!("Usage: rmdir <directory>");
+                    eprintln!("{}", "Usage: rmdir <directory>".red());
                     continue;
                 }
                 match ftp.rmdir(parts[1]) {
-                    Ok(_) => println!("Removed directory {}", parts[1]),
-                    Err(e) => eprintln!("Error removing directory: {}", e),
+                    Ok(_) => println!("{}", format!("Removed directory {}", parts[1]).green()),
+                    Err(e) => eprintln!("{}", format!("Error removing directory: {}", e).red()),
                 }
             }
             "get" | "download" => {
                 if parts.len() < 2 {
-                    eprintln!("Usage: get <remote_file> [local_file]");
+                    eprintln!("{}", "Usage: get <remote_file> [local_file]".red());
                     continue;
                 }
                 let remote_file = parts[1];
@@ -108,13 +114,13 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         .map_err(FtpError::ConnectionError)?;
                     Ok(())
                 }) {
-                    Ok(_) => println!("Downloaded {} to {}", remote_file, local_file),
-                    Err(e) => eprintln!("Error downloading file: {}", e),
+                    Ok(_) => println!("{}", format!("Downloaded {} to {}", remote_file, local_file).green()),
+                    Err(e) => eprintln!("{}", format!("Error downloading file: {}", e).red()),
                 }
             }
             "put" | "upload" => {
                 if parts.len() < 2 {
-                    eprintln!("Usage: put <local_file> [remote_file]");
+                    eprintln!("{}", "Usage: put <local_file> [remote_file]".red());
                     continue;
                 }
                 let local_file = parts[1];
@@ -123,40 +129,40 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                 match std::fs::File::open(local_file) {
                     Ok(mut file) => {
                         match ftp.put_file(remote_file, &mut file) {
-                            Ok(_) => println!("Uploaded {} to {}", local_file, remote_file),
-                            Err(e) => eprintln!("Error uploading file: {}", e),
+                            Ok(_) => println!("{}", format!("Uploaded {} to {}", local_file, remote_file).green()),
+                            Err(e) => eprintln!("{}", format!("Error uploading file: {}", e).red()),
                         }
                     }
-                    Err(e) => eprintln!("Error opening local file: {}", e),
+                    Err(e) => eprintln!("{}", format!("Error opening local file: {}", e).red()),
                 }
             }
             "delete" | "rm" => {
                 if parts.len() < 2 {
-                    eprintln!("Usage: delete <file>");
+                    eprintln!("{}", "Usage: delete <file>".red());
                     continue;
                 }
                 match ftp.rm(parts[1]) {
-                    Ok(_) => println!("Deleted {}", parts[1]),
-                    Err(e) => eprintln!("Error deleting file: {}", e),
+                    Ok(_) => println!("{}", format!("Deleted {}", parts[1]).green()),
+                    Err(e) => eprintln!("{}", format!("Error deleting file: {}", e).red()),
                 }
             }
             "rename" | "mv" => {
                 if parts.len() < 3 {
-                    eprintln!("Usage: rename <old_name> <new_name>");
+                    eprintln!("{}", "Usage: rename <old_name> <new_name>".red());
                     continue;
                 }
                 match ftp.rename(parts[1], parts[2]) {
-                    Ok(_) => println!("Renamed {} to {}", parts[1], parts[2]),
-                    Err(e) => eprintln!("Error renaming file: {}", e),
+                    Ok(_) => println!("{}", format!("Renamed {} to {}", parts[1], parts[2]).green()),
+                    Err(e) => eprintln!("{}", format!("Error renaming file: {}", e).red()),
                 }
             }
             "quit" | "exit" | "bye" => {
-                println!("Disconnecting...");
+                println!("{}", "Disconnecting...".yellow());
                 let _ = ftp.quit();
                 break;
             }
             _ => {
-                eprintln!("Unknown command: {}. Type 'help' for available commands.", command);
+                eprintln!("{}", format!("Unknown command: {}. Type 'help' for available commands.", command).red());
             }
         }
     }

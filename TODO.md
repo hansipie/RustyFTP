@@ -13,16 +13,16 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 ## 🎨 Visual & Formatting
 
-### ⭐ 1. Coloration syntaxique
-- [ ] Installer et intégrer une crate de coloration (`colored`, `owo-colors`, ou `crossterm`)
-- [ ] Coloriser le prompt (`ftp>`/`sftp>` en cyan/bleu)
-- [ ] Messages de succès en vert
-- [ ] Messages d'erreur en rouge
-- [ ] Répertoires en bleu dans `ls`
-- [ ] Fichiers réguliers en blanc dans `ls`
-- [ ] Tailles de fichiers en jaune/gris
+### ✅ 1. Coloration syntaxique
+- [x] Installer et intégrer une crate de coloration (`colored`, `owo-colors`, ou `crossterm`)
+- [x] Coloriser le prompt (`ftp>`/`sftp>` en cyan/bleu)
+- [x] Messages de succès en vert
+- [x] Messages d'erreur en rouge
+- [x] Répertoires en bleu dans `ls`
+- [x] Fichiers réguliers en blanc dans `ls`
+- [x] Tailles de fichiers en jaune/gris
 
-**Crate suggérée :** `owo-colors` ou `colored`
+**Crate utilisée :** `owo-colors` 4.0
 
 ### ⭐ 2. Prompt amélioré avec chemin courant
 - [ ] Tracker le chemin distant courant

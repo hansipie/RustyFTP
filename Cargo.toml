@@ -9,3 +9,4 @@ suppaftp = { version = "6.0", features = ["secure"] }
 ssh2 = "0.9"
 anyhow = "1.0"
 rpassword = "7.3"
+owo-colors = "4.0"
