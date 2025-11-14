@@ -6,6 +6,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Project Name:** RustyFTP (binary: `rustyftp`)
 
+## Feature Tracking
+
+**IMPORTANT:** The implementation roadmap and feature tracking for UX improvements is maintained in `TODO.md`. Always refer to this file for:
+- Feature priorities and status
+- Implementation phases
+- Crate dependencies for new features
+- Detailed specifications for each enhancement
+
+When working on new features, update `TODO.md` to check off completed items and track progress.
+
 ## Build and Run Commands
 
 ```bash
