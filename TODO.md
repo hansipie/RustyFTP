@@ -45,22 +45,23 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 ## ⚡ Productivité
 
-### ⭐ 4. Historique de commandes
-- [ ] Remplacer le REPL actuel par `rustyline`
-- [ ] Navigation avec flèches `↑`/`↓`
-- [ ] Sauvegarder l'historique entre sessions
-- [ ] Fichier : `~/.rustyftp/history`
+### ✅ 4. Historique de commandes
+- [x] Remplacer le REPL actuel par `rustyline`
+- [x] Navigation avec flèches `↑`/`↓`
+- [x] Sauvegarder l'historique entre sessions
+- [x] Fichier : `~/.rustyftp/history`
 
-**Crate suggérée :** `rustyline` (éditeur readline pour Rust)
+**Crate utilisée :** `rustyline` 14.0 + `dirs` 5.0
 
-### ⭐ 5. Auto-complétion
-- [ ] Implémenter `Completer` trait de `rustyline`
-- [ ] Auto-complétion des commandes (help, ls, cd, etc.)
+### ✅ 5. Auto-complétion
+- [x] Implémenter `Completer` trait de `rustyline`
+- [x] Auto-complétion des commandes (help, ls, cd, etc.)
 - [ ] Auto-complétion des chemins locaux
 - [ ] Auto-complétion des chemins distants (cache du dernier `ls`)
-- [ ] Support de la touche Tab
+- [x] Support de la touche Tab
 
-**Crate suggérée :** `rustyline` avec custom `Completer`
+**Crate utilisée :** `rustyline` avec custom `Completer`
+**Note :** Auto-complétion de base des commandes implémentée. Les chemins locaux/distants pourront être ajoutés plus tard.
 
 ### ⭐ 6. Barres de progression pour transfers
 - [ ] Intégrer `indicatif` pour les progress bars
@@ -85,14 +86,14 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 ## 🛠️ Fonctionnalités
 
-### ⭐ 8. Commandes locales (lcd, lpwd, lls)
-- [ ] `lcd <path>` - changer le répertoire local courant
-- [ ] `lpwd` - afficher le répertoire local courant
-- [ ] `lls [path]` - lister les fichiers locaux
-- [ ] Maintenir un état du CWD local
+### ✅ 8. Commandes locales (lcd, lpwd, lls)
+- [x] `lcd <path>` - changer le répertoire local courant
+- [x] `lpwd` - afficher le répertoire local courant
+- [x] `lls [path]` - lister les fichiers locaux
+- [x] Maintenir un état du CWD local
 - [ ] Intégration avec auto-complétion des paths locaux
 
-**Note :** Utiliser `std::env::current_dir()` et `std::env::set_current_dir()`
+**Implémenté :** Utilise `std::env::current_dir()` et `std::env::set_current_dir()`. Coloration des répertoires en bleu.
 
 ### 💡 9. Mode synchronisation
 - [ ] Concevoir l'API de la commande `sync`
@@ -186,11 +187,11 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 ## 📋 Plan d'implémentation suggéré
 
-### Phase 1 : Fondations (Haute priorité)
-1. ⭐ Coloration syntaxique (#1)
-2. ⭐ Rustyline (historique + auto-complétion) (#4, #5)
-3. ⭐ Commandes locales lcd/lpwd/lls (#8)
-4. ⭐ Prompt amélioré (#2)
+### ✅ Phase 1 : Fondations (Haute priorité) - COMPLÉTÉE
+1. ✅ Coloration syntaxique (#1)
+2. ✅ Rustyline (historique + auto-complétion) (#4, #5)
+3. ✅ Commandes locales lcd/lpwd/lls (#8)
+4. ✅ Prompt amélioré (#2)
 
 ### Phase 2 : Amélioration UX (Priorité moyenne)
 5. ⭐ Barres de progression (#6)
@@ -217,16 +218,17 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 ```toml
 [dependencies]
-# Existantes
+# Actuelles (Phase 1 complétée)
 clap = { version = "4.5", features = ["derive"] }
 suppaftp = { version = "6.0", features = ["secure"] }
 ssh2 = "0.9"
 anyhow = "1.0"
 rpassword = "7.3"
+owo-colors = "4.0"           # Coloration (#1) ✅
+rustyline = "14.0"           # Historique + complétion (#4, #5) ✅
+dirs = "5.0"                 # Home directory pour historique ✅
 
-# À ajouter
-owo-colors = "4.0"           # Coloration (#1)
-rustyline = "14.0"           # Historique + complétion (#4, #5)
+# À ajouter (Phase 2+)
 indicatif = "0.17"           # Progress bars (#6)
 prettytable-rs = "0.10"      # Tables formatées (#3) [optionnel]
 strsim = "0.11"              # Fuzzy matching (#12)
@@ -239,4 +241,4 @@ tracing-subscriber = "0.3"   # Logging (#11) [optionnel]
 ---
 
 **Dernière mise à jour :** 2025-11-14
-**Status global :** 🚧 Planning phase
+**Status global :** ✅ Phase 1 complétée - 🚧 Prêt pour Phase 2
