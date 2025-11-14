@@ -5,6 +5,30 @@ use std::io::{self, BufRead, Write};
 use std::net::TcpStream;
 use std::path::Path;
 
+/// Format the prompt with path truncation
+/// Example: "sftp:/very/long/path/to/directory>" becomes "sftp:/.../directory>"
+fn format_prompt(protocol: &str, path: &str) -> String {
+    const MAX_PATH_LEN: usize = 40;
+
+    let truncated_path = if path.len() > MAX_PATH_LEN {
+        // Extract the last directory component
+        if let Some(last_sep) = path.rfind('/') {
+            let last_part = &path[last_sep..];
+            if last_part.len() < MAX_PATH_LEN - 4 {
+                format!("/...{}", last_part)
+            } else {
+                format!("/...{}", &last_part[..MAX_PATH_LEN - 4])
+            }
+        } else {
+            format!("/...{}", &path[path.len().saturating_sub(MAX_PATH_LEN - 4)..])
+        }
+    } else {
+        path.to_string()
+    };
+
+    format!("{}:{}> ", protocol, truncated_path)
+}
+
 pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Result<()> {
     println!("Connecting to {}:{} via SFTP...", host, port);
 
@@ -27,11 +51,17 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
     println!("{}", "Connected successfully!".green());
     println!("Type 'help' for available commands");
 
+    // Get initial working directory
+    let mut current_dir = sftp.realpath(Path::new("."))
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "/".to_string());
+
     let stdin = io::stdin();
     let mut reader = stdin.lock();
 
     loop {
-        print!("{}", "sftp> ".cyan());
+        let prompt = format_prompt("sftp", &current_dir);
+        print!("{}", prompt.cyan());
         io::stdout().flush()?;
 
         let mut input = String::new();
@@ -73,9 +103,38 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                 }
             }
             "pwd" => {
-                match sftp.realpath(Path::new(".")) {
-                    Ok(path) => println!("{}", path.display()),
-                    Err(e) => eprintln!("{}", format!("Error getting current directory: {}", e).red()),
+                println!("{}", current_dir);
+            }
+            "cd" => {
+                if parts.len() < 2 {
+                    eprintln!("{}", "Usage: cd <directory>".red());
+                    continue;
+                }
+                let target_path = parts[1];
+                // Build the full path
+                let full_path = if target_path.starts_with('/') {
+                    target_path.to_string()
+                } else {
+                    format!("{}/{}", current_dir.trim_end_matches('/'), target_path)
+                };
+
+                // Verify the directory exists by trying to stat it
+                match sftp.stat(Path::new(&full_path)) {
+                    Ok(stat) => {
+                        if stat.is_dir() {
+                            // Resolve to canonical path
+                            match sftp.realpath(Path::new(&full_path)) {
+                                Ok(resolved) => {
+                                    current_dir = resolved.display().to_string();
+                                    println!("{}", format!("Changed directory to {}", current_dir).green());
+                                }
+                                Err(e) => eprintln!("{}", format!("Error resolving path: {}", e).red()),
+                            }
+                        } else {
+                            eprintln!("{}", format!("{}: Not a directory", target_path).red());
+                        }
+                    }
+                    Err(e) => eprintln!("{}", format!("Error changing directory: {}", e).red()),
                 }
             }
             "mkdir" => {
@@ -207,6 +266,7 @@ fn print_help() {
     println!("  help                    - Show this help message");
     println!("  ls [path]               - List files in current or specified directory");
     println!("  pwd                     - Print working directory");
+    println!("  cd <directory>          - Change directory");
     println!("  mkdir <directory>       - Create directory");
     println!("  rmdir <directory>       - Remove directory");
     println!("  get <remote> [local]    - Download file from server");

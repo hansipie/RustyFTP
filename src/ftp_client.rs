@@ -3,6 +3,30 @@ use owo_colors::OwoColorize;
 use std::io::{self, BufRead, Write};
 use suppaftp::{FtpStream, FtpError};
 
+/// Format the prompt with path truncation
+/// Example: "ftp:/very/long/path/to/directory>" becomes "ftp:/.../directory>"
+fn format_prompt(protocol: &str, path: &str) -> String {
+    const MAX_PATH_LEN: usize = 40;
+
+    let truncated_path = if path.len() > MAX_PATH_LEN {
+        // Extract the last directory component
+        if let Some(last_sep) = path.rfind('/') {
+            let last_part = &path[last_sep..];
+            if last_part.len() < MAX_PATH_LEN - 4 {
+                format!("/...{}", last_part)
+            } else {
+                format!("/...{}", &last_part[..MAX_PATH_LEN - 4])
+            }
+        } else {
+            format!("/...{}", &path[path.len().saturating_sub(MAX_PATH_LEN - 4)..])
+        }
+    } else {
+        path.to_string()
+    };
+
+    format!("{}:{}> ", protocol, truncated_path)
+}
+
 pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure: bool) -> Result<()> {
     println!("Connecting to {}:{} via FTP{}...", host, port, if secure { "S" } else { "" });
 
@@ -23,11 +47,15 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
     println!("{}", "Connected successfully!".green());
     println!("Type 'help' for available commands");
 
+    // Get initial working directory
+    let mut current_dir = ftp.pwd().unwrap_or_else(|_| "/".to_string());
+
     let stdin = io::stdin();
     let mut reader = stdin.lock();
 
     loop {
-        print!("{}", "ftp> ".cyan());
+        let prompt = format_prompt("ftp", &current_dir);
+        print!("{}", prompt.cyan());
         io::stdout().flush()?;
 
         let mut input = String::new();
@@ -72,7 +100,11 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                     continue;
                 }
                 match ftp.cwd(parts[1]) {
-                    Ok(_) => println!("{}", format!("Changed directory to {}", parts[1]).green()),
+                    Ok(_) => {
+                        // Update current directory
+                        current_dir = ftp.pwd().unwrap_or_else(|_| current_dir.clone());
+                        println!("{}", format!("Changed directory to {}", current_dir).green());
+                    }
                     Err(e) => eprintln!("{}", format!("Error changing directory: {}", e).red()),
                 }
             }

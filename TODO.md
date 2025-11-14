@@ -24,13 +24,13 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 **Crate utilisée :** `owo-colors` 4.0
 
-### ⭐ 2. Prompt amélioré avec chemin courant
-- [ ] Tracker le chemin distant courant
-- [ ] Afficher dans le prompt : `ftp:/home/user>`
-- [ ] Implémenter truncation pour chemins longs : `ftp:/.../subdir>`
-- [ ] Différencier visuel FTP vs SFTP dans le prompt
+### ✅ 2. Prompt amélioré avec chemin courant
+- [x] Tracker le chemin distant courant
+- [x] Afficher dans le prompt : `ftp:/home/user>`
+- [x] Implémenter truncation pour chemins longs : `ftp:/.../subdir>`
+- [x] Différencier visuel FTP vs SFTP dans le prompt
 
-**Note :** Nécessite de maintenir un état du `pwd` courant
+**Implémenté :** Fonction `format_prompt()` avec truncation à 40 caractères, affichage du chemin courant dans les deux clients
 
 ### 🎯 3. Formatage amélioré des listings
 - [ ] Parser correctement la sortie de `ls` (FTP)
