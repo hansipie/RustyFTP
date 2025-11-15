@@ -96,3 +96,4 @@ Both clients use simple whitespace splitting. This means file paths with spaces 
 - `ssh2` 0.9 - SSH/SFTP client
 - `anyhow` 1.0 - Error handling
 - `rpassword` 7.3 - Secure password input
+- genere les fichiers *.md dans un repertoire  'docs'

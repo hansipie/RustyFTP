@@ -63,15 +63,19 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 **Crate utilisée :** `rustyline` avec custom `Completer`
 **Note :** Auto-complétion des commandes et fichiers/répertoires distants implémentée. Le cache est mis à jour automatiquement après chaque `ls` ou `cd`. Les chemins locaux pourront être ajoutés plus tard.
 
-### ⭐ 6. Barres de progression pour transfers
-- [ ] Intégrer `indicatif` pour les progress bars
-- [ ] Afficher progression upload/download en pourcentage
-- [ ] Afficher vitesse de transfert (KB/s, MB/s)
-- [ ] Afficher ETA (temps restant estimé)
-- [ ] Implémenter pour `get`/`put` en FTP
-- [ ] Implémenter pour `get`/`put` en SFTP
+### ✅ 6. Barres de progression pour transfers
+- [x] Intégrer `indicatif` pour les progress bars
+- [x] Afficher progression upload/download en pourcentage
+- [x] Afficher vitesse de transfert (KB/s, MB/s)
+- [x] Afficher ETA (temps restant estimé)
+- [x] Implémenter pour `get`/`put` en FTP
+- [x] Implémenter pour `get`/`put` en SFTP
+- [x] Permettre l'interruption des transferts avec la touche Échap
+- [x] Support de Ctrl+B pour annuler également un transfert
+- [x] Ajout de la commande `jobs` (historique des transferts - en développement)
 
-**Crate suggérée :** `indicatif`
+**Crate utilisée :** `indicatif` 0.17 + `crossterm` 0.28
+**Implémenté :** Barres de progression avec pourcentage, taille des bytes transférés, ETA et vitesse pour tous les transferts FTP et SFTP. Utilise un buffer de 8192 bytes pour des mises à jour fluides. Appuyez sur **Échap** ou **Ctrl+B** pour annuler un transfert en cours. La commande `jobs` affiche un message de développement (l'historique complet sera ajouté plus tard).
 
 ### 🎯 7. Commandes par lots (mget, mput)
 - [ ] Implémenter `mget <pattern>` pour télécharger plusieurs fichiers
@@ -193,8 +197,8 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 3. ✅ Commandes locales lcd/lpwd/lls (#8)
 4. ✅ Prompt amélioré (#2)
 
-### Phase 2 : Amélioration UX (Priorité moyenne)
-5. ⭐ Barres de progression (#6)
+### Phase 2 : Amélioration UX (Priorité moyenne) - 🚧 EN COURS
+5. ✅ Barres de progression (#6)
 6. 🎯 Formatage listings (#3)
 7. 🎯 Aide contextuelle (#15)
 8. 🎯 Confirmations (#13)
@@ -218,7 +222,7 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 ```toml
 [dependencies]
-# Actuelles (Phase 1 complétée)
+# Actuelles (Phase 1 & 2 partiellement complétées)
 clap = { version = "4.5", features = ["derive"] }
 suppaftp = { version = "6.0", features = ["secure"] }
 ssh2 = "0.9"
@@ -227,9 +231,10 @@ rpassword = "7.3"
 owo-colors = "4.0"           # Coloration (#1) ✅
 rustyline = "14.0"           # Historique + complétion (#4, #5) ✅
 dirs = "5.0"                 # Home directory pour historique ✅
+indicatif = "0.17"           # Progress bars (#6) ✅
+crossterm = "0.28"           # Détection touches clavier (#6) ✅
 
 # À ajouter (Phase 2+)
-indicatif = "0.17"           # Progress bars (#6)
 prettytable-rs = "0.10"      # Tables formatées (#3) [optionnel]
 strsim = "0.11"              # Fuzzy matching (#12)
 toml = "0.8"                 # Config bookmarks (#10)
@@ -241,4 +246,4 @@ tracing-subscriber = "0.3"   # Logging (#11) [optionnel]
 ---
 
 **Dernière mise à jour :** 2025-11-14
-**Status global :** ✅ Phase 1 complétée - 🚧 Prêt pour Phase 2
+**Status global :** ✅ Phase 1 complétée - 🚧 Phase 2 en cours (#6 complété)

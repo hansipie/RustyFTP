@@ -3,125 +3,16 @@ use owo_colors::OwoColorize;
 use rustyline::error::ReadlineError;
 use rustyline::history::FileHistory;
 use rustyline::Editor;
-use rustyline::completion::Pair;
-use rustyline::highlight::Highlighter;
-use rustyline::hint::Hinter;
-use rustyline::validate::Validator;
-use rustyline::Helper;
 use ssh2::Session;
 use std::net::TcpStream;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use indicatif::{ProgressBar, ProgressStyle};
+use std::io::{Read, Write};
 
-/// Commands completer for rustyline
-struct SftpCompleter {
-    commands: Vec<String>,
-    remote_files: Arc<Mutex<Vec<String>>>,
-}
-
-impl SftpCompleter {
-    fn new() -> Self {
-        Self {
-            commands: vec![
-                "help".to_string(),
-                "ls".to_string(),
-                "list".to_string(),
-                "pwd".to_string(),
-                "cd".to_string(),
-                "mkdir".to_string(),
-                "rmdir".to_string(),
-                "get".to_string(),
-                "download".to_string(),
-                "put".to_string(),
-                "upload".to_string(),
-                "delete".to_string(),
-                "rm".to_string(),
-                "rename".to_string(),
-                "mv".to_string(),
-                "stat".to_string(),
-                "lcd".to_string(),
-                "lpwd".to_string(),
-                "lls".to_string(),
-                "quit".to_string(),
-                "exit".to_string(),
-                "bye".to_string(),
-            ],
-            remote_files: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-}
-
-impl rustyline::completion::Completer for SftpCompleter {
-    type Candidate = Pair;
-
-    fn complete(
-        &self,
-        line: &str,
-        pos: usize,
-        _ctx: &rustyline::Context<'_>,
-    ) -> rustyline::Result<(usize, Vec<Pair>)> {
-        let line_prefix = &line[..pos];
-
-        // Parse the command and argument
-        let parts: Vec<&str> = line_prefix.split_whitespace().collect();
-        
-        // If we're at the start or completing the command itself
-        if parts.is_empty() || (parts.len() == 1 && !line_prefix.ends_with(char::is_whitespace)) {
-            let candidates: Vec<Pair> = self.commands
-                .iter()
-                .filter(|cmd| cmd.starts_with(line_prefix))
-                .map(|cmd| Pair {
-                    display: cmd.clone(),
-                    replacement: cmd.clone(),
-                })
-                .collect();
-            Ok((0, candidates))
-        } else if parts.len() >= 1 {
-            // We're completing an argument (file/directory name)
-            let command = parts[0];
-            
-            // Commands that work with remote files/directories
-            let remote_commands = ["cd", "get", "download", "delete", "rm", "rename", "mv", "rmdir", "ls", "list", "stat"];
-            
-            if remote_commands.contains(&command) {
-                // Get the partial filename being typed
-                let arg_start = if parts.len() > 1 {
-                    line_prefix.rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0)
-                } else {
-                    pos
-                };
-                let partial = &line_prefix[arg_start..];
-                
-                // Get remote files from cache
-                if let Ok(remote_files) = self.remote_files.lock() {
-                    let candidates: Vec<Pair> = remote_files
-                        .iter()
-                        .filter(|file| file.starts_with(partial))
-                        .map(|file| Pair {
-                            display: file.clone(),
-                            replacement: file.clone(),
-                        })
-                        .collect();
-                    return Ok((arg_start, candidates));
-                }
-            }
-            
-            Ok((pos, vec![]))
-        } else {
-            Ok((pos, vec![]))
-        }
-    }
-}
-
-impl Hinter for SftpCompleter {
-    type Hint = String;
-}
-
-impl Highlighter for SftpCompleter {}
-
-impl Validator for SftpCompleter {}
-
-impl Helper for SftpCompleter {}
+use crate::common::{
+    CommandCompleter, format_prompt, get_history_path, KeyAction, check_key_action,
+    execute_lcd, execute_lpwd, execute_lls, print_sftp_help, print_jobs,
+};
 
 /// Resolve a path (absolute or relative) against the current directory
 fn resolve_path(current_dir: &str, path: &str) -> String {
@@ -131,39 +22,6 @@ fn resolve_path(current_dir: &str, path: &str) -> String {
         // Relative path - resolve against current_dir
         format!("{}/{}", current_dir.trim_end_matches('/'), path)
     }
-}
-
-/// Format the prompt with path truncation
-/// Example: "sftp:/very/long/path/to/directory>" becomes "sftp:/.../directory>"
-fn format_prompt(protocol: &str, path: &str) -> String {
-    const MAX_PATH_LEN: usize = 40;
-
-    let truncated_path = if path.len() > MAX_PATH_LEN {
-        // Extract the last directory component
-        if let Some(last_sep) = path.rfind('/') {
-            let last_part = &path[last_sep..];
-            if last_part.len() < MAX_PATH_LEN - 4 {
-                format!("/...{}", last_part)
-            } else {
-                format!("/...{}", &last_part[..MAX_PATH_LEN - 4])
-            }
-        } else {
-            format!("/...{}", &path[path.len().saturating_sub(MAX_PATH_LEN - 4)..])
-        }
-    } else {
-        path.to_string()
-    };
-
-    format!("{}:{}> ", protocol, truncated_path)
-}
-
-/// Get history file path
-fn get_history_path() -> std::path::PathBuf {
-    let mut path = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-    path.push(".rustyftp");
-    std::fs::create_dir_all(&path).ok();
-    path.push("history");
-    path
 }
 
 pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Result<()> {
@@ -194,9 +52,18 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
         .unwrap_or_else(|_| "/".to_string());
 
     // Setup rustyline with completion
-    let completer = SftpCompleter::new();
-    let remote_files_ref = Arc::clone(&completer.remote_files);
-    let mut rl: Editor<SftpCompleter, FileHistory> = Editor::new()?;
+    let commands = vec![
+        "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
+        "get", "download", "put", "upload", "delete", "rm",
+        "rename", "mv", "stat", "lcd", "lpwd", "lls", "jobs",
+        "quit", "exit", "bye",
+    ].into_iter().map(String::from).collect();
+
+    let remote_commands = vec!["cd", "get", "download", "delete", "rm", "rename", "mv", "rmdir", "ls", "list", "stat"];
+
+    let completer = CommandCompleter::new(commands, remote_commands);
+    let remote_files_ref = completer.remote_files_ref();
+    let mut rl: Editor<CommandCompleter, FileHistory> = Editor::new()?;
     rl.set_helper(Some(completer));
 
     // Load history
@@ -225,7 +92,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
 
                 match command {
                     "help" => {
-                        print_help();
+                        print_sftp_help();
                     }
                     "ls" | "list" => {
                         // Use current_dir if no path specified, or resolve relative paths
@@ -348,12 +215,80 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
 
                         match sftp.open(Path::new(&remote_file)) {
                             Ok(mut remote) => {
+                                // Get file size for progress bar
+                                let file_size = remote.stat().ok().map(|s| s.size);
+                                
                                 match std::fs::File::create(local_file) {
                                     Ok(mut local) => {
-                                        match std::io::copy(&mut remote, &mut local) {
-                                            Ok(bytes) => println!("{}", format!("Downloaded {} ({} bytes) to {}",
-                                                remote_file, bytes, local_file).green()),
-                                            Err(e) => eprintln!("{}", format!("Error copying file: {}", e).red()),
+                                        // Setup progress bar
+                                        let pb = if let Some(size) = file_size {
+                                            if let Some(size_val) = size {
+                                                let pb = ProgressBar::new(size_val);
+                                                pb.set_style(ProgressStyle::default_bar()
+                                                    .template("{msg} [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta}) {dim}- ESC to cancel{dim}")
+                                                    .unwrap()
+                                                    .progress_chars("#>-"));
+                                                pb.set_message(format!("Downloading {}", parts[1]));
+                                                Some(pb)
+                                            } else {
+                                                let pb = ProgressBar::new_spinner();
+                                                pb.set_message(format!("Downloading {} (unknown size) {}", parts[1], "- ESC to cancel".dimmed()));
+                                                Some(pb)
+                                            }
+                                        } else {
+                                            let pb = ProgressBar::new_spinner();
+                                            pb.set_message(format!("Downloading {} (unknown size) - Press ESC to cancel", parts[1]));
+                                            Some(pb)
+                                        };
+                                        
+                                        let mut buffer = [0u8; 8192];
+                                        let mut total_bytes = 0u64;
+                                        let mut cancelled = false;
+                                        loop {
+                                            // Check for ESC to cancel
+                                            match check_key_action() {
+                                                KeyAction::Cancel => {
+                                                    if let Some(ref pb) = pb {
+                                                        pb.finish_with_message(format!("Download cancelled by user"));
+                                                    }
+                                                    cancelled = true;
+                                                    break;
+                                                }
+                                                KeyAction::Background => {} // Reserved for future use
+                                                KeyAction::None => {}
+                                            }
+                                            
+                                            match remote.read(&mut buffer) {
+                                                Ok(0) => break,
+                                                Ok(n) => {
+                                                    match local.write_all(&buffer[..n]) {
+                                                        Ok(_) => {
+                                                            total_bytes += n as u64;
+                                                            if let Some(ref pb) = pb {
+                                                                pb.inc(n as u64);
+                                                            }
+                                                        }
+                                                        Err(e) => {
+                                                            eprintln!("{}", format!("Error writing file: {}", e).red());
+                                                            break;
+                                                        }
+                                                    }
+                                                }
+                                                Err(e) => {
+                                                    eprintln!("{}", format!("Error reading file: {}", e).red());
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        
+                                        if cancelled {
+                                            eprintln!("{}", "✗ Transfer cancelled by user".yellow());
+                                        } else {
+                                            if let Some(pb) = pb {
+                                                pb.finish_with_message(format!("Downloaded {}", parts[1]));
+                                            }
+                                            println!("{}", format!("✓ Successfully downloaded {} ({} bytes) to {}",
+                                                parts[1], total_bytes, local_file).green());
                                         }
                                     }
                                     Err(e) => eprintln!("{}", format!("Error creating local file: {}", e).red()),
@@ -376,12 +311,72 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
 
                         match std::fs::File::open(local_file) {
                             Ok(mut local) => {
+                                // Get file size for progress bar
+                                let file_size = local.metadata().ok().map(|m| m.len());
+                                
                                 match sftp.create(Path::new(&remote_file)) {
                                     Ok(mut remote) => {
-                                        match std::io::copy(&mut local, &mut remote) {
-                                            Ok(bytes) => println!("{}", format!("Uploaded {} ({} bytes) to {}",
-                                                local_file, bytes, remote_file).green()),
-                                            Err(e) => eprintln!("{}", format!("Error copying file: {}", e).red()),
+                                        // Setup progress bar
+                                        let pb = if let Some(size) = file_size {
+                                            let pb = ProgressBar::new(size);
+                                            pb.set_style(ProgressStyle::default_bar()
+                                                .template("{msg} [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta}) - Press ESC to cancel")
+                                                .unwrap()
+                                                .progress_chars("#>-"));
+                                            pb.set_message(format!("Uploading {}", local_file));
+                                            Some(pb)
+                                        } else {
+                                            None
+                                        };
+                                        
+                                        let mut buffer = [0u8; 8192];
+                                        let mut total_bytes = 0u64;
+                                        let mut cancelled = false;
+                                        loop {
+                                            // Check for ESC to cancel
+                                            match check_key_action() {
+                                                KeyAction::Cancel => {
+                                                    if let Some(ref pb) = pb {
+                                                        pb.finish_with_message(format!("Upload cancelled by user"));
+                                                    }
+                                                    cancelled = true;
+                                                    break;
+                                                }
+                                                KeyAction::Background => {} // Reserved for future use
+                                                KeyAction::None => {}
+                                            }
+                                            
+                                            match local.read(&mut buffer) {
+                                                Ok(0) => break,
+                                                Ok(n) => {
+                                                    match remote.write_all(&buffer[..n]) {
+                                                        Ok(_) => {
+                                                            total_bytes += n as u64;
+                                                            if let Some(ref pb) = pb {
+                                                                pb.inc(n as u64);
+                                                            }
+                                                        }
+                                                        Err(e) => {
+                                                            eprintln!("{}", format!("Error writing file: {}", e).red());
+                                                            break;
+                                                        }
+                                                    }
+                                                }
+                                                Err(e) => {
+                                                    eprintln!("{}", format!("Error reading file: {}", e).red());
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        
+                                        if cancelled {
+                                            eprintln!("{}", "✗ Transfer cancelled by user".yellow());
+                                        } else {
+                                            if let Some(pb) = pb {
+                                                pb.finish_with_message(format!("Uploaded {}", local_file));
+                                            }
+                                            println!("{}", format!("✓ Successfully uploaded {} ({} bytes) to {}",
+                                                local_file, total_bytes, remote_file).green());
                                         }
                                     }
                                     Err(e) => eprintln!("{}", format!("Error creating remote file: {}", e).red()),
@@ -438,42 +433,22 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "lcd" => {
-                        if parts.len() < 2 {
-                            eprintln!("{}", "Usage: lcd <directory>".red());
-                            continue;
-                        }
-                        match std::env::set_current_dir(parts[1]) {
-                            Ok(_) => {
-                                let cwd = std::env::current_dir().unwrap_or_default();
-                                println!("{}", format!("Local directory changed to {}", cwd.display()).green());
-                            }
-                            Err(e) => eprintln!("{}", format!("Error changing local directory: {}", e).red()),
+                        if let Err(e) = execute_lcd(&parts) {
+                            eprintln!("{}", e.red());
                         }
                     }
                     "lpwd" => {
-                        match std::env::current_dir() {
-                            Ok(path) => println!("{}", path.display()),
-                            Err(e) => eprintln!("{}", format!("Error getting local directory: {}", e).red()),
+                        if let Err(e) = execute_lpwd() {
+                            eprintln!("{}", e.red());
                         }
                     }
                     "lls" => {
-                        let path = parts.get(1).map(|s| *s).unwrap_or(".");
-                        match std::fs::read_dir(path) {
-                            Ok(entries) => {
-                                for entry in entries {
-                                    if let Ok(entry) = entry {
-                                        let path = entry.path();
-                                        let name = entry.file_name().to_string_lossy().to_string();
-                                        if path.is_dir() {
-                                            println!("{}/", name.blue());
-                                        } else {
-                                            println!("{}", name);
-                                        }
-                                    }
-                                }
-                            }
-                            Err(e) => eprintln!("{}", format!("Error listing local files: {}", e).red()),
+                        if let Err(e) = execute_lls(&parts) {
+                            eprintln!("{}", e.red());
                         }
+                    }
+                    "jobs" => {
+                        print_jobs();
                     }
                     "quit" | "exit" | "bye" => {
                         println!("{}", "Disconnecting...".yellow());
@@ -503,28 +478,4 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
     rl.save_history(&history_path)?;
 
     Ok(())
-}
-
-fn print_help() {
-    println!("Available commands:");
-    println!("{}", "  Remote commands:".bright_cyan());
-    println!("  help                    - Show this help message");
-    println!("  ls [path]               - List files in current or specified directory");
-    println!("  pwd                     - Print working directory");
-    println!("  cd <directory>          - Change directory");
-    println!("  mkdir <directory>       - Create directory");
-    println!("  rmdir <directory>       - Remove directory");
-    println!("  get <remote> [local]    - Download file from server");
-    println!("  put <local> [remote]    - Upload file to server");
-    println!("  delete <file>           - Delete file");
-    println!("  rename <old> <new>      - Rename file");
-    println!("  stat <file>             - Show file statistics");
-    println!();
-    println!("{}", "  Local commands:".bright_cyan());
-    println!("  lcd <directory>         - Change local directory");
-    println!("  lpwd                    - Print local working directory");
-    println!("  lls [path]              - List local files");
-    println!();
-    println!("{}", "  Other:".bright_cyan());
-    println!("  quit                    - Disconnect and exit");
 }

@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
+mod common;
 mod ftp_client;
 mod sftp_client;
 
