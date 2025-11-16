@@ -77,14 +77,17 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 **Crate utilisée :** `indicatif` 0.17 + `crossterm` 0.28
 **Implémenté :** Barres de progression avec pourcentage, taille des bytes transférés, ETA et vitesse pour tous les transferts FTP et SFTP. Utilise un buffer de 8192 bytes pour des mises à jour fluides. Appuyez sur **Échap** pour annuler un transfert en cours, ou **Ctrl+B** pour le mettre en arrière-plan et continuer à utiliser l'interface pendant le transfert. Le transfert en arrière-plan reprend automatiquement depuis la position actuelle (feature resume #16). La commande `jobs` affiche un message de développement (l'historique complet sera ajouté plus tard).
 
-### 🎯 7. Commandes par lots (mget, mput)
-- [ ] Implémenter `mget <pattern>` pour télécharger plusieurs fichiers
-- [ ] Implémenter `mput <pattern>` pour uploader plusieurs fichiers
-- [ ] Support des wildcards/globs (`*.txt`, `*.jpg`)
-- [ ] Afficher résumé des fichiers transférés
-- [ ] Gestion des erreurs individuelles sans bloquer les autres
+### ✅ 7. Commandes par lots (mget, mput)
+- [x] Implémenter `mget <pattern>` pour télécharger plusieurs fichiers
+- [x] Implémenter `mput <pattern>` pour uploader plusieurs fichiers
+- [x] Support des wildcards/globs (`*.txt`, `*.jpg`)
+- [x] Afficher résumé des fichiers transférés
+- [x] Gestion des erreurs individuelles sans bloquer les autres
+- [x] Barre de progression pour chaque fichier
+- [ ] Récursion dans sous-dossiers (future enhancement)
 
-**Note :** Utiliser `glob` ou regex pour pattern matching
+**Crate utilisée :** `glob` 0.3
+**Implémenté :** Module `pattern.rs` avec matching de patterns personnalisé (* et ?). Commandes `mget` et `mput` dans FTP et SFTP. Liste les fichiers matchant le pattern, affiche une barre de progression pour chaque fichier, et un résumé final (X succeeded, Y failed). Pour `mget`, utilise le pattern matching custom sur les fichiers distants. Pour `mput`, utilise la crate `glob` pour les fichiers locaux.
 
 ---
 
@@ -234,11 +237,11 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 8. ✅ Confirmations (#13)
 9. ✅ Messages contextuels (#12)
 
-### Phase 3 : Features productivité (Priorité moyenne) - 🚧 EN COURS
+### Phase 3 : Features productivité (Priorité moyenne) - ✅ COMPLÉTÉE
 10. ✅ Bookmarks (#10)
-11. 🎯 Commandes par lots mget/mput (#7)
-12. 💡 Logging (#11)
-13. 💡 Mode verbose (#14)
+11. ✅ Commandes par lots mget/mput (#7)
+12. 💡 Logging (#11) - optionnel
+13. 💡 Mode verbose (#14) - optionnel
 
 ### Phase 4 : Parité FTP/SFTP (Haute priorité) - ✅ COMPLÉTÉE
 14. ✅ Transferts en arrière-plan SFTP (#19)
@@ -269,9 +272,12 @@ crossterm = "0.28"           # Détection touches clavier (#6) ✅
 chrono = "0.4"               # Dates pour listings (#3) ✅
 strsim = "0.11"              # Fuzzy matching (#12) ✅
 
-# À ajouter (Phase 3+)
+# Ajoutées
 serde = { version = "1.0", features = ["derive"] } # Serialization (#10) ✅
 toml = "0.8"                 # Config bookmarks (#10) ✅
+glob = "0.3"                 # Pattern matching (#7) ✅
+
+# Optionnelles (futures)
 tracing = "0.1"              # Logging (#11) [optionnel]
 tracing-subscriber = "0.3"   # Logging (#11) [optionnel]
 ```
@@ -279,4 +285,4 @@ tracing-subscriber = "0.3"   # Logging (#11) [optionnel]
 ---
 
 **Dernière mise à jour :** 2025-11-16
-**Status global :** ✅ Phase 1 complétée - ✅ Phase 2 complétée (Amélioration UX) - ✅ Phase 4 complétée (Parité FTP/SFTP) - ✅ Transfer resume (#16 complété)
+**Status global :** ✅ Phase 1 complétée - ✅ Phase 2 complétée (Amélioration UX) - ✅ Phase 3 complétée (Features productivité) - ✅ Phase 4 complétée (Parité FTP/SFTP) - ✅ Transfer resume (#16 complété)

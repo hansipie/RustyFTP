@@ -9,6 +9,7 @@ mod ftp_client;
 mod ftp_transfer;
 mod help;
 mod listing;
+mod pattern;
 mod sftp_client;
 mod sftp_transfer;
 mod transfer_manager;

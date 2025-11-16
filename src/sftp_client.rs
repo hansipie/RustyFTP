@@ -67,9 +67,9 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
     // Setup rustyline with completion
     let commands = vec![
         "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
-        "get", "download", "put", "upload", "delete", "rm",
-        "rename", "mv", "stat", "lcd", "lpwd", "lls", "jobs", "cancel", "clear-jobs",
-        "save-connection", "quit", "exit", "bye",
+        "get", "download", "put", "upload", "mget", "mput",
+        "delete", "rm", "rename", "mv", "stat", "lcd", "lpwd", "lls",
+        "jobs", "cancel", "clear-jobs", "save-connection", "quit", "exit", "bye",
     ].into_iter().map(String::from).collect();
 
     let remote_commands = vec!["cd", "get", "download", "delete", "rm", "rename", "mv", "rmdir", "ls", "list", "stat"];
@@ -572,6 +572,212 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             }
                         }
                     }
+                    "mget" => {
+                        use crate::pattern::filter_by_pattern;
+
+                        if parts.len() < 2 {
+                            eprintln!("{}", "Usage: mget <pattern>".red());
+                            eprintln!("  Example: mget *.txt");
+                            continue;
+                        }
+
+                        let pattern = &parts[1];
+
+                        // Get list of files from current directory
+                        match sftp.readdir(Path::new(&current_dir)) {
+                            Ok(files) => {
+                                // Extract filenames (only files, not directories)
+                                let filenames: Vec<String> = files.iter()
+                                    .filter_map(|(path, stat)| {
+                                        if !stat.is_dir() {
+                                            path.file_name()
+                                                .and_then(|n| n.to_str())
+                                                .map(|s| s.to_string())
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .collect();
+
+                                // Filter by pattern
+                                let matching_files = filter_by_pattern(&filenames, pattern);
+
+                                if matching_files.is_empty() {
+                                    println!("{}", format!("No files matching pattern '{}'", pattern).yellow());
+                                    continue;
+                                }
+
+                                println!("{}", format!("Found {} file(s) matching '{}':", matching_files.len(), pattern).cyan());
+                                for file in &matching_files {
+                                    println!("  - {}", file);
+                                }
+                                println!();
+
+                                // Download each file
+                                let mut success_count = 0;
+                                let mut error_count = 0;
+
+                                for remote_file in &matching_files {
+                                    let remote_path = resolve_path(&current_dir, remote_file);
+                                    println!("{}", format!("Downloading {}...", remote_file).cyan());
+
+                                    match sftp.open(Path::new(&remote_path)) {
+                                        Ok(mut remote) => {
+                                            let file_size = remote.stat().ok().and_then(|s| s.size);
+                                            let pb = create_simple_progress_bar(remote_file, file_size);
+
+                                            match std::fs::File::create(remote_file) {
+                                                Ok(mut local) => {
+                                                    let mut buffer = [0u8; 8192];
+                                                    let mut success = true;
+
+                                                    loop {
+                                                        match remote.read(&mut buffer) {
+                                                            Ok(0) => break,
+                                                            Ok(n) => {
+                                                                if local.write_all(&buffer[..n]).is_err() {
+                                                                    success = false;
+                                                                    break;
+                                                                }
+                                                                pb.inc(n as u64);
+                                                            }
+                                                            Err(_) => {
+                                                                success = false;
+                                                                break;
+                                                            }
+                                                        }
+                                                    }
+
+                                                    if success {
+                                                        pb.finish_with_message(format!("Downloaded {}", remote_file));
+                                                        println!("{}", format!("✓ {}", remote_file).green());
+                                                        success_count += 1;
+                                                    } else {
+                                                        eprintln!("{}", format!("✗ {}: Transfer error", remote_file).red());
+                                                        error_count += 1;
+                                                    }
+                                                }
+                                                Err(e) => {
+                                                    eprintln!("{}", format!("✗ {}: {}", remote_file, e).red());
+                                                    error_count += 1;
+                                                }
+                                            }
+                                        }
+                                        Err(e) => {
+                                            eprintln!("{}", format!("✗ {}: {}", remote_file, e).red());
+                                            error_count += 1;
+                                        }
+                                    }
+                                }
+
+                                println!();
+                                println!("{}", format!("Summary: {} succeeded, {} failed", success_count, error_count).bold());
+                            }
+                            Err(e) => eprintln!("{}", format!("Error listing files: {}", e).red()),
+                        }
+                    }
+                    "mput" => {
+                        use glob::glob;
+
+                        if parts.len() < 2 {
+                            eprintln!("{}", "Usage: mput <pattern>".red());
+                            eprintln!("  Example: mput *.txt");
+                            continue;
+                        }
+
+                        let pattern = &parts[1];
+
+                        // Use glob to find matching local files
+                        match glob(pattern) {
+                            Ok(paths) => {
+                                let matching_files: Vec<String> = paths
+                                    .filter_map(|entry| {
+                                        entry.ok().and_then(|path| {
+                                            path.to_str().map(|s| s.to_string())
+                                        })
+                                    })
+                                    .collect();
+
+                                if matching_files.is_empty() {
+                                    println!("{}", format!("No files matching pattern '{}'", pattern).yellow());
+                                    continue;
+                                }
+
+                                println!("{}", format!("Found {} file(s) matching '{}':", matching_files.len(), pattern).cyan());
+                                for file in &matching_files {
+                                    println!("  - {}", file);
+                                }
+                                println!();
+
+                                // Upload each file
+                                let mut success_count = 0;
+                                let mut error_count = 0;
+
+                                for local_file in &matching_files {
+                                    // Extract just the filename (not the full path) for remote
+                                    let filename = std::path::Path::new(local_file)
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or(local_file);
+
+                                    let remote_path = resolve_path(&current_dir, filename);
+                                    println!("{}", format!("Uploading {}...", local_file).cyan());
+
+                                    match std::fs::File::open(local_file) {
+                                        Ok(mut local) => {
+                                            let file_size = local.metadata().ok().map(|m| m.len());
+                                            let pb = create_simple_progress_bar(local_file, file_size);
+
+                                            match sftp.create(Path::new(&remote_path)) {
+                                                Ok(mut remote) => {
+                                                    let mut buffer = [0u8; 8192];
+                                                    let mut success = true;
+
+                                                    loop {
+                                                        match local.read(&mut buffer) {
+                                                            Ok(0) => break,
+                                                            Ok(n) => {
+                                                                if remote.write_all(&buffer[..n]).is_err() {
+                                                                    success = false;
+                                                                    break;
+                                                                }
+                                                                pb.inc(n as u64);
+                                                            }
+                                                            Err(_) => {
+                                                                success = false;
+                                                                break;
+                                                            }
+                                                        }
+                                                    }
+
+                                                    if success {
+                                                        pb.finish_with_message(format!("Uploaded {}", local_file));
+                                                        println!("{}", format!("✓ {}", local_file).green());
+                                                        success_count += 1;
+                                                    } else {
+                                                        eprintln!("{}", format!("✗ {}: Transfer error", local_file).red());
+                                                        error_count += 1;
+                                                    }
+                                                }
+                                                Err(e) => {
+                                                    eprintln!("{}", format!("✗ {}: {}", local_file, e).red());
+                                                    error_count += 1;
+                                                }
+                                            }
+                                        }
+                                        Err(e) => {
+                                            eprintln!("{}", format!("✗ {}: {}", local_file, e).red());
+                                            error_count += 1;
+                                        }
+                                    }
+                                }
+
+                                println!();
+                                println!("{}", format!("Summary: {} succeeded, {} failed", success_count, error_count).bold());
+                            }
+                            Err(e) => eprintln!("{}", format!("Error reading pattern: {}", e).red()),
+                        }
+                    }
                     "delete" | "rm" => {
                         validate_args!(parts, 2, "Usage: delete <file> [-f]");
 
@@ -728,9 +934,10 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                     _ => {
                         const AVAILABLE_COMMANDS: &[&str] = &[
                             "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
-                            "get", "download", "put", "upload", "delete", "rm",
-                            "rename", "mv", "stat", "lcd", "lpwd", "lls", "jobs",
-                            "cancel", "clear-jobs", "save-connection", "quit", "exit", "bye",
+                            "get", "download", "put", "upload", "mget", "mput",
+                            "delete", "rm", "rename", "mv", "stat", "lcd", "lpwd", "lls",
+                            "jobs", "cancel", "clear-jobs", "save-connection",
+                            "quit", "exit", "bye",
                         ];
                         print_unknown_command(command, AVAILABLE_COMMANDS);
                     }
