@@ -1,3 +1,8 @@
+[Mise à jour — 2025-11-16]
+- Les transferts en arrière-plan n'écoutent pas ESC/Ctrl+B et n'affichent plus de barres; utilisez 'cancel <id>' et 'jobs'.
+- Les transferts au premier plan (FTP/SFTP) conservent ESC/Ctrl+B et les barres de progression.
+- SFTP ne supporte pas encore '&' (background) — parité prévue.
+
 # Résumé de l'implémentation - Annulation des transferts (ESC / Ctrl+B)
 
 ## ✅ Fonctionnalités implémentées

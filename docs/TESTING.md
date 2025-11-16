@@ -2,6 +2,12 @@
 
 ## ✅ État actuel
 
+[Mise à jour — 2025-11-16]
+- Background FTP: pas de barres à l'écran; progression visible via 'jobs'.
+- Annulation background: 'cancel <id>' (pas ESC/Ctrl+B).
+- SFTP: pas de background pour l'instant.
+
+
 Le système de transferts en arrière-plan est **100% fonctionnel** pour le client FTP!
 
 ### Compilation

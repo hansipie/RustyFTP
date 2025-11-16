@@ -1,5 +1,8 @@
 # Fix : Connexion FTP corrompue après annulation de transfert
 
+[Mise à jour — 2025-11-16]
+Implémentation actuelle: après annulation d'un transfert FTP au premier plan, le client se RECONNECTE pour restaurer un état propre. Le drainage + NOOP décrit ci-dessous est une alternative non implémentée.
+
 ## Problème identifié
 
 Lorsqu'un utilisateur annulait un transfert FTP avec ESC ou Ctrl+B, la connexion FTP restait dans un état incohérent :

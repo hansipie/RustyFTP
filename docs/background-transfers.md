@@ -1,3 +1,8 @@
+[Mise à jour — 2025-11-16]
+- FTP: transferts en arrière-plan via '&' SANS barre de progression; suivre avec 'jobs'; annuler avec 'cancel <id>'.
+- FTP: transferts au premier plan gardent les barres et l'annulation ESC/Ctrl+B.
+- SFTP: transferts en arrière-plan non pris en charge (parité à venir).
+
 # Background Transfer Management
 
 RustyFTP supporte maintenant la gestion des transferts en arrière-plan, permettant de télécharger/uploader des fichiers sans bloquer l'interface REPL.

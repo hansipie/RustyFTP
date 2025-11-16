@@ -10,6 +10,12 @@ Cette fonctionnalité est disponible pendant tous les uploads et downloads, avec
 
 ## Utilisation
 
+[Mise à jour — 2025-11-16]
+- Foreground (FTP/SFTP): ESC ou Ctrl+B annule immédiatement.
+- Background (FTP): utiliser 'cancel <id>'; ESC/Ctrl+B n'ont pas d'effet.
+- SFTP: pas de mode background.
+
+
 ### Pendant un téléchargement (download)
 
 ```

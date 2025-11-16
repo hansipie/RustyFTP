@@ -1,3 +1,8 @@
+[Mise à jour — 2025-11-16]
+- FTP: transferts background intégrés, affichage silencieux; suivi via TransferManager ('jobs').
+- Bug répertoire courant corrigé pour background FTP (cwd appliqué).
+- SFTP: pas de background; tâche ajoutée au TODO (#19 Parité FTP/SFTP).
+
 # État d'implémentation des transferts en arrière-plan
 
 ## ✅ Complété
