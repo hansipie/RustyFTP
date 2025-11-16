@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use crate::common::{
     CommandCompleter, format_prompt, get_history_path, KeyAction, check_key_action,
     execute_lcd, execute_lpwd, execute_lls, print_ftp_help, print_jobs, print_job_details,
-    create_simple_progress_bar,
+    create_simple_progress_bar, parse_command_line,
 };
 use crate::transfer_manager::{TransferManager, TransferDirection};
 use crate::ftp_transfer::{background_ftp_download, background_ftp_upload};
@@ -80,21 +80,36 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                 // Add to history
                 rl.add_history_entry(input)?;
 
-                let parts: Vec<&str> = input.split_whitespace().collect();
-                let command = parts[0];
+                let parts = parse_command_line(input);
+                if parts.is_empty() {
+                    continue;
+                }
+                let command = &parts[0];
 
-                match command {
+                match command.as_str() {
                     "help" => {
                         print_ftp_help();
                     }
                     "ls" | "list" => {
-                        match ftp.list(parts.get(1).copied()) {
+                        match ftp.list(parts.get(1).map(|s| s.as_str())) {
                             Ok(files) => {
                                 // Extract filenames for completion cache
                                 let filenames: Vec<String> = files.iter()
                                     .filter_map(|line| {
-                                        // Extract filename from ls output (last field)
-                                        line.split_whitespace().last().map(|s| s.to_string())
+                                        // Parse FTP LIST output (format varies, but filename is typically at the end)
+                                        // Common format: "drwxr-xr-x   2 user group  4096 Jan 1 12:00 filename"
+                                        // We need to find where the filename starts
+                                        let parts: Vec<&str> = line.split_whitespace().collect();
+                                        if parts.len() >= 9 {
+                                            // Standard Unix format has 8 fields before filename
+                                            // Join everything from field 8 onwards as the filename
+                                            Some(parts[8..].join(" "))
+                                        } else if parts.len() >= 4 {
+                                            // Fallback: assume last field is filename
+                                            parts.last().map(|s| s.to_string())
+                                        } else {
+                                            None
+                                        }
                                     })
                                     .collect();
                                 
@@ -138,7 +153,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                 }
                             }
                         };
-                        match ftp.cwd(parts[1]) {
+                        match ftp.cwd(&parts[1]) {
                             Ok(_) => {
                                 // Update current directory
                                 current_dir = ftp.pwd().unwrap_or_else(|_| current_dir.clone());
@@ -154,7 +169,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             eprintln!("{}", "Usage: mkdir <directory>".red());
                             continue;
                         }
-                        match ftp.mkdir(parts[1]) {
+                        match ftp.mkdir(&parts[1]) {
                             Ok(_) => println!("{}", format!("Created directory {}", parts[1]).green()),
                             Err(e) => eprintln!("{}", format!("Error creating directory: {}", e).red()),
                         }
@@ -164,7 +179,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             eprintln!("{}", "Usage: rmdir <directory>".red());
                             continue;
                         }
-                        match ftp.rmdir(parts[1]) {
+                        match ftp.rmdir(&parts[1]) {
                             Ok(_) => println!("{}", format!("Removed directory {}", parts[1]).green()),
                             Err(e) => eprintln!("{}", format!("Error removing directory: {}", e).red()),
                         }
@@ -177,7 +192,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         }
 
                         // Check if last argument is &
-                        let background = parts.last().map(|s| *s == "&").unwrap_or(false);
+                        let background = parts.last().map(|s| s.as_str() == "&").unwrap_or(false);
                         let arg_count = if background { parts.len() - 1 } else { parts.len() };
 
                         if arg_count < 2 {
@@ -185,8 +200,8 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             continue;
                         }
 
-                        let remote_file = parts[1];
-                        let local_file = if arg_count > 2 { parts[2] } else { remote_file };
+                        let remote_file = &parts[1];
+                        let local_file = if arg_count > 2 { &parts[2] } else { remote_file };
 
                         if background {
                             // Background transfer
@@ -295,8 +310,8 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             continue;
                         }
 
-                        let local_file = parts[1];
-                        let remote_file = if arg_count > 2 { parts[2] } else { local_file };
+                        let local_file = &parts[1];
+                        let remote_file = if arg_count > 2 { &parts[2] } else { local_file };
 
                         if background {
                             // Background transfer
@@ -407,7 +422,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             eprintln!("{}", "Usage: delete <file>".red());
                             continue;
                         }
-                        match ftp.rm(parts[1]) {
+                        match ftp.rm(&parts[1]) {
                             Ok(_) => println!("{}", format!("Deleted {}", parts[1]).green()),
                             Err(e) => eprintln!("{}", format!("Error deleting file: {}", e).red()),
                         }
@@ -417,13 +432,14 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             eprintln!("{}", "Usage: rename <old_name> <new_name>".red());
                             continue;
                         }
-                        match ftp.rename(parts[1], parts[2]) {
+                        match ftp.rename(&parts[1], &parts[2]) {
                             Ok(_) => println!("{}", format!("Renamed {} to {}", parts[1], parts[2]).green()),
                             Err(e) => eprintln!("{}", format!("Error renaming file: {}", e).red()),
                         }
                     }
                     "lcd" => {
-                        if let Err(e) = execute_lcd(&parts) {
+                        let parts_refs: Vec<&str> = parts.iter().map(|s| s.as_str()).collect();
+                        if let Err(e) = execute_lcd(&parts_refs) {
                             eprintln!("{}", e.red());
                         }
                     }
@@ -433,7 +449,8 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         }
                     }
                     "lls" => {
-                        if let Err(e) = execute_lls(&parts) {
+                        let parts_refs: Vec<&str> = parts.iter().map(|s| s.as_str()).collect();
+                        if let Err(e) = execute_lls(&parts_refs) {
                             eprintln!("{}", e.red());
                         }
                     }

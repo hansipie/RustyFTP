@@ -12,6 +12,7 @@ use std::io::{Read, Write};
 use crate::common::{
     CommandCompleter, format_prompt, get_history_path, KeyAction, check_key_action,
     execute_lcd, execute_lpwd, execute_lls, print_sftp_help, print_jobs, print_job_details,
+    parse_command_line,
 };
 use crate::transfer_manager::TransferManager;
 
@@ -91,10 +92,13 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                 // Add to history
                 rl.add_history_entry(input)?;
 
-                let parts: Vec<&str> = input.split_whitespace().collect();
-                let command = parts[0];
+                let parts = parse_command_line(input);
+                if parts.is_empty() {
+                    continue;
+                }
+                let command = &parts[0];
 
-                match command {
+                match command.as_str() {
                     "help" => {
                         print_sftp_help();
                     }
@@ -152,7 +156,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             eprintln!("{}", "Usage: cd <directory>".red());
                             continue;
                         }
-                        let full_path = resolve_path(&current_dir, parts[1]);
+                        let full_path = resolve_path(&current_dir, &parts[1]);
 
                         // Verify the directory exists by trying to stat it
                         match sftp.stat(Path::new(&full_path)) {
@@ -192,7 +196,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             eprintln!("{}", "Usage: mkdir <directory>".red());
                             continue;
                         }
-                        let target_path = resolve_path(&current_dir, parts[1]);
+                        let target_path = resolve_path(&current_dir, &parts[1]);
                         match sftp.mkdir(Path::new(&target_path), 0o755) {
                             Ok(_) => println!("{}", format!("Created directory {}", target_path).green()),
                             Err(e) => eprintln!("{}", format!("Error creating directory: {}", e).red()),
@@ -203,7 +207,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             eprintln!("{}", "Usage: rmdir <directory>".red());
                             continue;
                         }
-                        let target_path = resolve_path(&current_dir, parts[1]);
+                        let target_path = resolve_path(&current_dir, &parts[1]);
                         match sftp.rmdir(Path::new(&target_path)) {
                             Ok(_) => println!("{}", format!("Removed directory {}", target_path).green()),
                             Err(e) => eprintln!("{}", format!("Error removing directory: {}", e).red()),
@@ -214,8 +218,8 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             eprintln!("{}", "Usage: get <remote_file> [local_file]".red());
                             continue;
                         }
-                        let remote_file = resolve_path(&current_dir, parts[1]);
-                        let local_file = parts.get(2).unwrap_or(&parts[1]);
+                        let remote_file = resolve_path(&current_dir, &parts[1]);
+                        let local_file = parts.get(2).map(|s| s.as_str()).unwrap_or(&parts[1]);
 
                         match sftp.open(Path::new(&remote_file)) {
                             Ok(mut remote) => {
@@ -305,7 +309,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             eprintln!("{}", "Usage: put <local_file> [remote_file]".red());
                             continue;
                         }
-                        let local_file = parts[1];
+                        let local_file = &parts[1];
                         let remote_file = if let Some(remote) = parts.get(2) {
                             resolve_path(&current_dir, remote)
                         } else {
@@ -392,7 +396,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             eprintln!("{}", "Usage: delete <file>".red());
                             continue;
                         }
-                        let target_path = resolve_path(&current_dir, parts[1]);
+                        let target_path = resolve_path(&current_dir, &parts[1]);
                         match sftp.unlink(Path::new(&target_path)) {
                             Ok(_) => println!("{}", format!("Deleted {}", target_path).green()),
                             Err(e) => eprintln!("{}", format!("Error deleting file: {}", e).red()),
@@ -403,8 +407,8 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             eprintln!("{}", "Usage: rename <old_name> <new_name>".red());
                             continue;
                         }
-                        let old_path = resolve_path(&current_dir, parts[1]);
-                        let new_path = resolve_path(&current_dir, parts[2]);
+                        let old_path = resolve_path(&current_dir, &parts[1]);
+                        let new_path = resolve_path(&current_dir, &parts[2]);
                         match sftp.rename(Path::new(&old_path), Path::new(&new_path), None) {
                             Ok(_) => println!("{}", format!("Renamed {} to {}", old_path, new_path).green()),
                             Err(e) => eprintln!("{}", format!("Error renaming file: {}", e).red()),
@@ -415,7 +419,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             eprintln!("{}", "Usage: stat <file>".red());
                             continue;
                         }
-                        let target_path = resolve_path(&current_dir, parts[1]);
+                        let target_path = resolve_path(&current_dir, &parts[1]);
                         match sftp.stat(Path::new(&target_path)) {
                             Ok(stat) => {
                                 println!("File: {}", target_path);
@@ -435,7 +439,8 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "lcd" => {
-                        if let Err(e) = execute_lcd(&parts) {
+                        let parts_refs: Vec<&str> = parts.iter().map(|s| s.as_str()).collect();
+                        if let Err(e) = execute_lcd(&parts_refs) {
                             eprintln!("{}", e.red());
                         }
                     }
@@ -445,7 +450,8 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "lls" => {
-                        if let Err(e) = execute_lls(&parts) {
+                        let parts_refs: Vec<&str> = parts.iter().map(|s| s.as_str()).collect();
+                        if let Err(e) = execute_lls(&parts_refs) {
                             eprintln!("{}", e.red());
                         }
                     }

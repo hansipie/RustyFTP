@@ -8,6 +8,37 @@ use std::sync::{Arc, Mutex};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use std::time::Duration;
 
+/// Parse command line respecting quoted strings
+pub fn parse_command_line(input: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current_arg = String::new();
+    let mut in_quotes = false;
+    let mut chars = input.chars().peekable();
+    
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+            }
+            ' ' | '\t' if !in_quotes => {
+                if !current_arg.is_empty() {
+                    args.push(current_arg.clone());
+                    current_arg.clear();
+                }
+            }
+            _ => {
+                current_arg.push(ch);
+            }
+        }
+    }
+    
+    if !current_arg.is_empty() {
+        args.push(current_arg);
+    }
+    
+    args
+}
+
 /// Commands completer for rustyline (generic for both FTP and SFTP)
 pub struct CommandCompleter {
     commands: Vec<String>,
@@ -40,11 +71,11 @@ impl rustyline::completion::Completer for CommandCompleter {
     ) -> rustyline::Result<(usize, Vec<Pair>)> {
         let line_prefix = &line[..pos];
 
-        // Parse the command and argument
-        let parts: Vec<&str> = line_prefix.split_whitespace().collect();
+        // Find the first whitespace to separate command from arguments
+        let first_space = line_prefix.find(char::is_whitespace);
 
-        // If we're at the start or completing the command itself
-        if parts.is_empty() || (parts.len() == 1 && !line_prefix.ends_with(char::is_whitespace)) {
+        // If we're completing the command itself
+        if first_space.is_none() {
             let candidates: Vec<Pair> = self.commands
                 .iter()
                 .filter(|cmd| cmd.starts_with(line_prefix))
@@ -54,30 +85,50 @@ impl rustyline::completion::Completer for CommandCompleter {
                 })
                 .collect();
             Ok((0, candidates))
-        } else if parts.len() >= 1 {
+        } else if let Some(space_pos) = first_space {
             // We're completing an argument (file/directory name)
-            let command = parts[0];
+            let command = line_prefix[..space_pos].trim();
 
             if self.remote_commands.contains(&command) {
-                // Get the partial filename being typed
-                let arg_start = if parts.len() > 1 {
-                    line_prefix.rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0)
-                } else {
-                    pos
-                };
+                // Find where the argument starts (skip whitespace after command)
+                let after_cmd = &line_prefix[space_pos..];
+                let trimmed_start = after_cmd.len() - after_cmd.trim_start().len();
+                let arg_start = space_pos + trimmed_start;
+
                 let partial = &line_prefix[arg_start..];
+                
+                // Check if the partial starts with a quote and strip it for matching
+                let (search_term, in_quotes, replacement_start) = if partial.starts_with('"') {
+                    (&partial[1..], true, arg_start + 1)
+                } else {
+                    (partial, false, arg_start)
+                };
 
                 // Get remote files from cache
                 if let Ok(remote_files) = self.remote_files.lock() {
                     let candidates: Vec<Pair> = remote_files
                         .iter()
-                        .filter(|file| file.starts_with(partial))
-                        .map(|file| Pair {
-                            display: file.clone(),
-                            replacement: file.clone(),
+                        .filter(|file| file.starts_with(search_term))
+                        .map(|file| {
+                            // Escape spaces in filenames for the replacement
+                            let escaped = if file.contains(' ') {
+                                if in_quotes {
+                                    // Already in quotes, complete and add closing quote
+                                    format!("{}\"", file)
+                                } else {
+                                    // Add quotes around the filename
+                                    format!("\"{}\"", file)
+                                }
+                            } else {
+                                file.clone()
+                            };
+                            Pair {
+                                display: file.clone(),
+                                replacement: escaped,
+                            }
                         })
                         .collect();
-                    return Ok((arg_start, candidates));
+                    return Ok((replacement_start, candidates));
                 }
             }
 
@@ -262,23 +313,6 @@ pub fn print_sftp_help() {
 
 use crate::transfer_manager::{TransferManager, format_bytes, format_speed, format_duration};
 use indicatif::{ProgressBar, ProgressStyle};
-
-/// Create a progress bar for a transfer with ID
-pub fn create_transfer_progress_bar(transfer_id: usize, file_name: &str, file_size: Option<u64>) -> ProgressBar {
-    if let Some(size) = file_size {
-        let pb = ProgressBar::new(size);
-        pb.set_style(ProgressStyle::default_bar()
-            .template(&format!("{{msg}} [{{bar:40.cyan/blue}}] {{bytes}}/{{total_bytes}} ({{eta}}) {{dim}}- Transfer #{} - ESC to cancel{{dim}}", transfer_id))
-            .unwrap()
-            .progress_chars("#>-"));
-        pb.set_message(format!("Transfer #{}: {}", transfer_id, file_name));
-        pb
-    } else {
-        let pb = ProgressBar::new_spinner();
-        pb.set_message(format!("Transfer #{}: {} (unknown size) - ESC to cancel", transfer_id, file_name));
-        pb
-    }
-}
 
 /// Create a simple progress bar without transfer ID (for foreground transfers)
 pub fn create_simple_progress_bar(file_name: &str, file_size: Option<u64>) -> ProgressBar {
