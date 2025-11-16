@@ -4,13 +4,17 @@ use rustyline::error::ReadlineError;
 use rustyline::history::FileHistory;
 use rustyline::Editor;
 use suppaftp::{FtpStream, FtpError};
-use indicatif::{ProgressBar, ProgressStyle};
+use indicatif::ProgressBar;
 use std::io::{Read, Write};
 
 use crate::common::{
     CommandCompleter, format_prompt, get_history_path, KeyAction, check_key_action,
-    execute_lcd, execute_lpwd, execute_lls, print_ftp_help, print_jobs,
+    execute_lcd, execute_lpwd, execute_lls, print_ftp_help, print_jobs, print_job_details,
+    create_simple_progress_bar,
 };
+use crate::transfer_manager::{TransferManager, TransferDirection};
+use crate::ftp_transfer::{background_ftp_download, background_ftp_upload};
+use std::sync::Arc;
 
 /// Reconnect to FTP server (used after transfer cancellation)
 fn reconnect_ftp(host: &str, port: u16, user: &str, password: &str, _secure: bool) -> Result<FtpStream> {
@@ -26,6 +30,14 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
 
     let mut ftp = reconnect_ftp(host, port, user, password, secure)?;
 
+    // Create transfer manager for background transfers
+    let transfer_manager = Arc::new(TransferManager::new());
+
+    // Store connection details for background transfers
+    let host_str = host.to_string();
+    let user_str = user.to_string();
+    let password_str = password.to_string();
+
     println!("{}", "Connected successfully!".green());
     println!("Type 'help' for available commands");
 
@@ -36,7 +48,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
     let commands = vec![
         "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
         "get", "download", "put", "upload", "delete", "rm",
-        "rename", "mv", "lcd", "lpwd", "lls", "jobs",
+        "rename", "mv", "lcd", "lpwd", "lls", "jobs", "cancel", "clear-jobs",
         "quit", "exit", "bye",
     ].into_iter().map(String::from).collect();
 
@@ -159,86 +171,100 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                     }
                     "get" | "download" => {
                         if parts.len() < 2 {
-                            eprintln!("{}", "Usage: get <remote_file> [local_file]".red());
+                            eprintln!("{}", "Usage: get <remote_file> [local_file] [&]".red());
+                            eprintln!("       Add & at the end to run in background");
                             continue;
                         }
+
+                        // Check if last argument is &
+                        let background = parts.last().map(|s| *s == "&").unwrap_or(false);
+                        let arg_count = if background { parts.len() - 1 } else { parts.len() };
+
+                        if arg_count < 2 {
+                            eprintln!("{}", "Usage: get <remote_file> [local_file] [&]".red());
+                            continue;
+                        }
+
                         let remote_file = parts[1];
-                        let local_file = parts.get(2).unwrap_or(&remote_file);
+                        let local_file = if arg_count > 2 { parts[2] } else { remote_file };
 
-                        // Get file size first
-                        let file_size = ftp.size(remote_file).ok();
-                        
-                        let transfer_result = ftp.retr(remote_file, |stream| {
-                            let mut file = std::fs::File::create(local_file)
-                                .map_err(FtpError::ConnectionError)?;
+                        if background {
+                            // Background transfer
+                            let task = transfer_manager.create_transfer(
+                                remote_file.to_string(),
+                                remote_file.to_string(),
+                                local_file.to_string(),
+                                TransferDirection::Download,
+                                0, // Size will be updated by background thread
+                            );
 
-                            // Setup progress bar
-                            let pb = if let Some(size) = file_size {
-                                let pb = ProgressBar::new(size as u64);
-                                pb.set_style(ProgressStyle::default_bar()
-                                    .template("{msg} [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta}) {dim}- ESC to cancel{dim}")
-                                    .unwrap()
-                                    .progress_chars("#>-"));
-                                pb.set_message(format!("Downloading {}", remote_file));
-                                Some(pb)
-                            } else {
-                                let pb = ProgressBar::new_spinner();
-                                pb.set_message(format!("Downloading {} (unknown size) {}", remote_file, "- ESC to cancel".dimmed()));
-                                Some(pb)
-                            };
+                            let task_id = task.lock().unwrap().id;
+                            println!("{}", format!("Started background transfer #{} ({})", task_id, remote_file).cyan());
+                            println!("  Use 'jobs' to monitor progress");
 
-                            let mut buffer = [0u8; 8192];
+                            background_ftp_download(
+                                host_str.clone(),
+                                port,
+                                user_str.clone(),
+                                password_str.clone(),
+                                remote_file.to_string(),
+                                local_file.to_string(),
+                                current_dir.clone(),
+                                task,
+                                Arc::clone(&transfer_manager),
+                            );
+                        } else {
+                            // Foreground transfer (existing code)
+                            let file_size = ftp.size(remote_file).ok();
+                            let pb = create_simple_progress_bar(remote_file, file_size.map(|s| s as u64));
 
-                            loop {
-                                // Check for ESC to cancel
-                                match check_key_action() {
-                                    KeyAction::Cancel => {
-                                        if let Some(ref pb) = pb {
+                            let transfer_result = ftp.retr(remote_file, |stream| {
+                                let mut file = std::fs::File::create(local_file)
+                                    .map_err(FtpError::ConnectionError)?;
+
+                                let mut buffer = [0u8; 8192];
+
+                                loop {
+                                    // Check for ESC to cancel
+                                    match check_key_action() {
+                                        KeyAction::Cancel => {
                                             pb.finish_with_message(format!("Download cancelled by user"));
+                                            return Err(FtpError::ConnectionError(
+                                                std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled by user")
+                                            ));
                                         }
-                                        // Note: We don't drain the stream as it would freeze the app
-                                        // The NOOP command after will resync the connection
-                                        return Err(FtpError::ConnectionError(
-                                            std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled by user")
-                                        ));
+                                        KeyAction::None => {}
                                     }
-                                    KeyAction::Background => {} // Reserved for future use
-                                    KeyAction::None => {}
-                                }
 
-                                match stream.read(&mut buffer) {
-                                    Ok(0) => break,
-                                    Ok(n) => {
-                                        file.write_all(&buffer[..n])
-                                            .map_err(FtpError::ConnectionError)?;
-                                        if let Some(ref pb) = pb {
+                                    match stream.read(&mut buffer) {
+                                        Ok(0) => break,
+                                        Ok(n) => {
+                                            file.write_all(&buffer[..n])
+                                                .map_err(FtpError::ConnectionError)?;
                                             pb.inc(n as u64);
                                         }
+                                        Err(e) => return Err(FtpError::ConnectionError(e)),
                                     }
-                                    Err(e) => return Err(FtpError::ConnectionError(e)),
                                 }
-                            }
 
-                            if let Some(pb) = pb {
                                 pb.finish_with_message(format!("Downloaded {}", remote_file));
-                            }
-                            Ok(())
-                        });
+                                Ok(())
+                            });
 
-                        match transfer_result {
-                            Ok(_) => println!("{}", format!("✓ Successfully downloaded {} to {}", remote_file, local_file).green()),
-                            Err(e) => {
-                                let err_msg = format!("{}", e);
-                                if err_msg.contains("cancelled by user") {
-                                    eprintln!("{}", "✗ Transfer cancelled by user".yellow());
-                                    // Reconnect to restore clean connection state
-                                    eprintln!("{}", "Reconnecting to server...".cyan());
-                                    match reconnect_ftp(host, port, user, password, secure) {
-                                        Ok(new_ftp) => {
-                                            ftp = new_ftp;
-                                            // Try to restore the working directory
-                                            if ftp.cwd(&current_dir).is_ok() {
-                                                eprintln!("{}", "✓ Reconnected successfully".green());
+                            match transfer_result {
+                                Ok(_) => println!("{}", format!("✓ Successfully downloaded {} to {}", remote_file, local_file).green()),
+                                Err(e) => {
+                                    let err_msg = format!("{}", e);
+                                    if err_msg.contains("cancelled by user") {
+                                        eprintln!("{}", "✗ Transfer cancelled by user".yellow());
+                                        // Reconnect to restore clean connection state
+                                        eprintln!("{}", "Reconnecting to server...".cyan());
+                                        match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
+                                            Ok(new_ftp) => {
+                                                ftp = new_ftp;
+                                                // Try to restore the working directory
+                                                if ftp.cwd(&current_dir).is_ok() {
+                                                    eprintln!("{}", "✓ Reconnected successfully".green());
                                             } else {
                                                 current_dir = ftp.pwd().unwrap_or_else(|_| "/".to_string());
                                                 eprintln!("{}", format!("✓ Reconnected (directory reset to {})", current_dir).green());
@@ -246,109 +272,134 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                         }
                                         Err(e) => eprintln!("{}", format!("✗ Failed to reconnect: {}", e).red()),
                                     }
-                                } else {
-                                    eprintln!("{}", format!("Error downloading file: {}", e).red());
+                                    } else {
+                                        eprintln!("{}", format!("Error downloading file: {}", e).red());
+                                    }
                                 }
                             }
                         }
                     }
                     "put" | "upload" => {
                         if parts.len() < 2 {
-                            eprintln!("{}", "Usage: put <local_file> [remote_file]".red());
+                            eprintln!("{}", "Usage: put <local_file> [remote_file] [&]".red());
+                            eprintln!("       Add & at the end to run in background");
                             continue;
                         }
+
+                        // Check if last argument is &
+                        let background = parts.last().map(|s| *s == "&").unwrap_or(false);
+                        let arg_count = if background { parts.len() - 1 } else { parts.len() };
+
+                        if arg_count < 2 {
+                            eprintln!("{}", "Usage: put <local_file> [remote_file] [&]".red());
+                            continue;
+                        }
+
                         let local_file = parts[1];
-                        let remote_file = parts.get(2).unwrap_or(&local_file);
+                        let remote_file = if arg_count > 2 { parts[2] } else { local_file };
 
-                        match std::fs::File::open(local_file) {
-                            Ok(file) => {
-                                // Get file size for progress bar
-                                let file_size = file.metadata().ok().map(|m| m.len());
-                                
-                                // Setup progress bar
-                                let pb = if let Some(size) = file_size {
-                                    let pb = ProgressBar::new(size);
-                                    pb.set_style(ProgressStyle::default_bar()
-                                        .template("{msg} [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta}) {dim}- ESC to cancel{dim}")
-                                        .unwrap()
-                                        .progress_chars("#>-"));
+                        if background {
+                            // Background transfer
+                            // Get file size
+                            let file_size = std::fs::metadata(local_file).ok().map(|m| m.len()).unwrap_or(0);
+
+                            let task = transfer_manager.create_transfer(
+                                local_file.to_string(),
+                                remote_file.to_string(),
+                                local_file.to_string(),
+                                TransferDirection::Upload,
+                                file_size,
+                            );
+
+                            let task_id = task.lock().unwrap().id;
+                            println!("{}", format!("Started background transfer #{} ({})", task_id, local_file).cyan());
+                            println!("  Use 'jobs' to monitor progress");
+
+                            background_ftp_upload(
+                                host_str.clone(),
+                                port,
+                                user_str.clone(),
+                                password_str.clone(),
+                                local_file.to_string(),
+                                remote_file.to_string(),
+                                current_dir.clone(),
+                                task,
+                                Arc::clone(&transfer_manager),
+                            );
+                        } else {
+                            // Foreground transfer
+                            match std::fs::File::open(local_file) {
+                                Ok(file) => {
+                                    // Get file size for progress bar
+                                    let file_size = file.metadata().ok().map(|m| m.len());
+                                    let pb = create_simple_progress_bar(local_file, file_size);
                                     pb.set_message(format!("Uploading {}", local_file));
-                                    Some(pb)
-                                } else {
-                                    None
-                                };
-                                
-                                // Create a wrapper that updates progress and checks for ESC
-                                struct ProgressReader<R> {
-                                    inner: R,
-                                    pb: Option<ProgressBar>,
-                                }
-                                
-                                impl<R: Read> Read for ProgressReader<R> {
-                                    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                                        // Check for ESC to cancel
-                                        match check_key_action() {
-                                            KeyAction::Cancel => {
-                                                if let Some(ref pb) = self.pb {
-                                                    pb.finish_with_message(format!("Upload cancelled by user"));
-                                                }
-                                                return Err(std::io::Error::new(
-                                                    std::io::ErrorKind::Interrupted,
-                                                    "Transfer cancelled by user"
-                                                ));
-                                            }
-                                            KeyAction::Background => {} // Reserved for future use
-                                            KeyAction::None => {}
-                                        }
-                                        
-                                        let n = self.inner.read(buf)?;
-                                        if let Some(ref pb) = self.pb {
-                                            pb.inc(n as u64);
-                                        }
-                                        Ok(n)
-                                    }
-                                }
-                                
-                                let mut reader = ProgressReader {
-                                    inner: file,
-                                    pb: pb.clone(),
-                                };
-                                
-                                let upload_result = ftp.put_file(remote_file, &mut reader);
 
-                                match upload_result {
-                                    Ok(_) => {
-                                        if let Some(pb) = pb {
-                                            pb.finish_with_message(format!("Uploaded {}", local_file));
-                                        }
-                                        println!("{}", format!("✓ Successfully uploaded {} to {}", local_file, remote_file).green());
+                                    // Create a wrapper that updates progress and checks for ESC
+                                    struct ProgressReader {
+                                        inner: std::fs::File,
+                                        pb: ProgressBar,
                                     }
-                                    Err(e) => {
-                                        let err_msg = format!("{}", e);
-                                        if err_msg.contains("cancelled by user") {
-                                            eprintln!("{}", "✗ Transfer cancelled by user".yellow());
-                                            // Reconnect to restore clean connection state
-                                            eprintln!("{}", "Reconnecting to server...".cyan());
-                                            match reconnect_ftp(host, port, user, password, secure) {
-                                                Ok(new_ftp) => {
-                                                    ftp = new_ftp;
-                                                    // Try to restore the working directory
-                                                    if ftp.cwd(&current_dir).is_ok() {
-                                                        eprintln!("{}", "✓ Reconnected successfully".green());
-                                                    } else {
-                                                        current_dir = ftp.pwd().unwrap_or_else(|_| "/".to_string());
-                                                        eprintln!("{}", format!("✓ Reconnected (directory reset to {})", current_dir).green());
-                                                    }
+
+                                    impl Read for ProgressReader {
+                                        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                                            // Check for ESC to cancel
+                                            match check_key_action() {
+                                                KeyAction::Cancel => {
+                                                    self.pb.finish_with_message(format!("Upload cancelled by user"));
+                                                    return Err(std::io::Error::new(
+                                                        std::io::ErrorKind::Interrupted,
+                                                        "Transfer cancelled by user"
+                                                    ));
                                                 }
-                                                Err(e) => eprintln!("{}", format!("✗ Failed to reconnect: {}", e).red()),
+                                                KeyAction::None => {}
                                             }
-                                        } else {
-                                            eprintln!("{}", format!("Error uploading file: {}", e).red());
+
+                                            let n = self.inner.read(buf)?;
+                                            self.pb.inc(n as u64);
+                                            Ok(n)
+                                        }
+                                    }
+
+                                    let mut reader = ProgressReader {
+                                        inner: file,
+                                        pb: pb.clone(),
+                                    };
+
+                                    let upload_result = ftp.put_file(remote_file, &mut reader);
+
+                                    match upload_result {
+                                        Ok(_) => {
+                                            pb.finish_with_message(format!("Uploaded {}", local_file));
+                                            println!("{}", format!("✓ Successfully uploaded {} to {}", local_file, remote_file).green());
+                                        }
+                                        Err(e) => {
+                                            let err_msg = format!("{}", e);
+                                            if err_msg.contains("cancelled by user") {
+                                                eprintln!("{}", "✗ Transfer cancelled by user".yellow());
+                                                // Reconnect to restore clean connection state
+                                                eprintln!("{}", "Reconnecting to server...".cyan());
+                                                match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
+                                                    Ok(new_ftp) => {
+                                                        ftp = new_ftp;
+                                                        // Try to restore the working directory
+                                                        if ftp.cwd(&current_dir).is_ok() {
+                                                            eprintln!("{}", "✓ Reconnected successfully".green());
+                                                        } else {
+                                                            current_dir = ftp.pwd().unwrap_or_else(|_| "/".to_string());
+                                                            eprintln!("{}", format!("✓ Reconnected (directory reset to {})", current_dir).green());
+                                                        }
+                                                    }
+                                                    Err(e) => eprintln!("{}", format!("✗ Failed to reconnect: {}", e).red()),
+                                                }
+                                            } else {
+                                                eprintln!("{}", format!("Error uploading file: {}", e).red());
+                                            }
                                         }
                                     }
                                 }
+                                Err(e) => eprintln!("{}", format!("Error opening local file: {}", e).red()),
                             }
-                            Err(e) => eprintln!("{}", format!("Error opening local file: {}", e).red()),
                         }
                     }
                     "delete" | "rm" => {
@@ -387,7 +438,38 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         }
                     }
                     "jobs" => {
-                        print_jobs();
+                        if parts.len() == 1 {
+                            // List all transfers
+                            print_jobs(&transfer_manager);
+                        } else if parts.len() == 2 {
+                            // Show details for specific transfer
+                            if let Ok(id) = parts[1].parse::<usize>() {
+                                print_job_details(&transfer_manager, id);
+                            } else {
+                                eprintln!("{}", "Usage: jobs [transfer_id]".red());
+                            }
+                        } else {
+                            eprintln!("{}", "Usage: jobs [transfer_id]".red());
+                        }
+                    }
+                    "cancel" => {
+                        if parts.len() < 2 {
+                            eprintln!("{}", "Usage: cancel <transfer_id>".red());
+                            continue;
+                        }
+                        if let Ok(id) = parts[1].parse::<usize>() {
+                            if transfer_manager.cancel_transfer(id) {
+                                println!("{}", format!("Cancelled transfer #{}", id).yellow());
+                            } else {
+                                eprintln!("{}", format!("Transfer #{} not found or already completed", id).red());
+                            }
+                        } else {
+                            eprintln!("{}", "Invalid transfer ID".red());
+                        }
+                    }
+                    "clear-jobs" => {
+                        let count = transfer_manager.clear_completed();
+                        println!("{}", format!("Cleared {} completed transfers from history", count).green());
                     }
                     "quit" | "exit" | "bye" => {
                         println!("{}", "Disconnecting...".yellow());

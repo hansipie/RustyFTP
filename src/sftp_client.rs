@@ -11,8 +11,9 @@ use std::io::{Read, Write};
 
 use crate::common::{
     CommandCompleter, format_prompt, get_history_path, KeyAction, check_key_action,
-    execute_lcd, execute_lpwd, execute_lls, print_sftp_help, print_jobs,
+    execute_lcd, execute_lpwd, execute_lls, print_sftp_help, print_jobs, print_job_details,
 };
+use crate::transfer_manager::TransferManager;
 
 /// Resolve a path (absolute or relative) against the current directory
 fn resolve_path(current_dir: &str, path: &str) -> String {
@@ -46,6 +47,9 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
     println!("{}", "Connected successfully!".green());
     println!("Type 'help' for available commands");
 
+    // Create transfer manager for background transfers
+    let transfer_manager = TransferManager::new();
+
     // Get initial working directory
     let mut current_dir = sftp.realpath(Path::new("."))
         .map(|p| p.display().to_string())
@@ -55,7 +59,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
     let commands = vec![
         "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
         "get", "download", "put", "upload", "delete", "rm",
-        "rename", "mv", "stat", "lcd", "lpwd", "lls", "jobs",
+        "rename", "mv", "stat", "lcd", "lpwd", "lls", "jobs", "cancel", "clear-jobs",
         "quit", "exit", "bye",
     ].into_iter().map(String::from).collect();
 
@@ -254,7 +258,6 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                                     cancelled = true;
                                                     break;
                                                 }
-                                                KeyAction::Background => {} // Reserved for future use
                                                 KeyAction::None => {}
                                             }
                                             
@@ -342,7 +345,6 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                                     cancelled = true;
                                                     break;
                                                 }
-                                                KeyAction::Background => {} // Reserved for future use
                                                 KeyAction::None => {}
                                             }
                                             
@@ -448,7 +450,38 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "jobs" => {
-                        print_jobs();
+                        if parts.len() == 1 {
+                            // List all transfers
+                            print_jobs(&transfer_manager);
+                        } else if parts.len() == 2 {
+                            // Show details for specific transfer
+                            if let Ok(id) = parts[1].parse::<usize>() {
+                                print_job_details(&transfer_manager, id);
+                            } else {
+                                eprintln!("{}", "Usage: jobs [transfer_id]".red());
+                            }
+                        } else {
+                            eprintln!("{}", "Usage: jobs [transfer_id]".red());
+                        }
+                    }
+                    "cancel" => {
+                        if parts.len() < 2 {
+                            eprintln!("{}", "Usage: cancel <transfer_id>".red());
+                            continue;
+                        }
+                        if let Ok(id) = parts[1].parse::<usize>() {
+                            if transfer_manager.cancel_transfer(id) {
+                                println!("{}", format!("Cancelled transfer #{}", id).yellow());
+                            } else {
+                                eprintln!("{}", format!("Transfer #{} not found or already completed", id).red());
+                            }
+                        } else {
+                            eprintln!("{}", "Invalid transfer ID".red());
+                        }
+                    }
+                    "clear-jobs" => {
+                        let count = transfer_manager.clear_completed();
+                        println!("{}", format!("Cleared {} completed transfers from history", count).green());
                     }
                     "quit" | "exit" | "bye" => {
                         println!("{}", "Disconnecting...".yellow());

@@ -136,7 +136,6 @@ pub fn get_history_path() -> std::path::PathBuf {
 pub enum KeyAction {
     None,
     Cancel,      // ESC key
-    Background,  // Ctrl+B (reserved for future use)
 }
 
 /// Check for key presses (non-blocking) - ESC to cancel
@@ -212,10 +211,15 @@ pub fn print_ftp_help() {
     println!("  cd <directory>          - Change directory");
     println!("  mkdir <directory>       - Create directory");
     println!("  rmdir <directory>       - Remove directory");
-    println!("  get <remote> [local]    - Download file from server");
-    println!("  put <local> [remote]    - Upload file to server");
+    println!("  get <remote> [local] [&] - Download file (add & for background)");
+    println!("  put <local> [remote] [&] - Upload file (add & for background)");
     println!("  delete <file>           - Delete file");
     println!("  rename <old> <new>      - Rename file");
+    println!();
+    println!("{}", "  Transfer management:".bright_cyan());
+    println!("  jobs [id]               - List transfers or show details");
+    println!("  cancel <id>             - Cancel a transfer");
+    println!("  clear-jobs              - Clear completed transfers");
     println!();
     println!("{}", "  Local commands:".bright_cyan());
     println!("  lcd <directory>         - Change local directory");
@@ -236,11 +240,16 @@ pub fn print_sftp_help() {
     println!("  cd <directory>          - Change directory");
     println!("  mkdir <directory>       - Create directory");
     println!("  rmdir <directory>       - Remove directory");
-    println!("  get <remote> [local]    - Download file from server");
-    println!("  put <local> [remote]    - Upload file to server");
+    println!("  get <remote> [local] [&] - Download file (add & for background)");
+    println!("  put <local> [remote] [&] - Upload file (add & for background)");
     println!("  delete <file>           - Delete file");
     println!("  rename <old> <new>      - Rename file");
     println!("  stat <file>             - Show file statistics");
+    println!();
+    println!("{}", "  Transfer management:".bright_cyan());
+    println!("  jobs [id]               - List transfers or show details");
+    println!("  cancel <id>             - Cancel a transfer");
+    println!("  clear-jobs              - Clear completed transfers");
     println!();
     println!("{}", "  Local commands:".bright_cyan());
     println!("  lcd <directory>         - Change local directory");
@@ -251,9 +260,191 @@ pub fn print_sftp_help() {
     println!("  quit                    - Disconnect and exit");
 }
 
-/// Print jobs/transfer history message
-pub fn print_jobs() {
-    println!("{}", "Transfer history (feature in development):".cyan());
-    println!("  No transfer history available yet");
-    println!("  {} Press ESC during transfers to cancel", "Tip:".yellow());
+use crate::transfer_manager::{TransferManager, format_bytes, format_speed, format_duration};
+use indicatif::{ProgressBar, ProgressStyle};
+
+/// Create a progress bar for a transfer with ID
+pub fn create_transfer_progress_bar(transfer_id: usize, file_name: &str, file_size: Option<u64>) -> ProgressBar {
+    if let Some(size) = file_size {
+        let pb = ProgressBar::new(size);
+        pb.set_style(ProgressStyle::default_bar()
+            .template(&format!("{{msg}} [{{bar:40.cyan/blue}}] {{bytes}}/{{total_bytes}} ({{eta}}) {{dim}}- Transfer #{} - ESC to cancel{{dim}}", transfer_id))
+            .unwrap()
+            .progress_chars("#>-"));
+        pb.set_message(format!("Transfer #{}: {}", transfer_id, file_name));
+        pb
+    } else {
+        let pb = ProgressBar::new_spinner();
+        pb.set_message(format!("Transfer #{}: {} (unknown size) - ESC to cancel", transfer_id, file_name));
+        pb
+    }
+}
+
+/// Create a simple progress bar without transfer ID (for foreground transfers)
+pub fn create_simple_progress_bar(file_name: &str, file_size: Option<u64>) -> ProgressBar {
+    if let Some(size) = file_size {
+        let pb = ProgressBar::new(size);
+        pb.set_style(ProgressStyle::default_bar()
+            .template("{msg} [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta}) {dim}- ESC to cancel{dim}")
+            .unwrap()
+            .progress_chars("#>-"));
+        pb.set_message(format!("Downloading {}", file_name));
+        pb
+    } else {
+        let pb = ProgressBar::new_spinner();
+        pb.set_message(format!("Downloading {} (unknown size) - ESC to cancel", file_name));
+        pb
+    }
+}
+
+/// Print list of all transfers
+pub fn print_jobs(manager: &TransferManager) {
+    let transfers = manager.list_all_transfers();
+    let total_transfers = transfers.len();
+
+    if transfers.is_empty() {
+        println!("{}", "No transfers found".yellow());
+        println!("  {} Use 'get <file> &' or 'put <file> &' to start background transfers", "Tip:".cyan());
+        return;
+    }
+
+    println!("{}", "Transfer Jobs:".bright_cyan());
+    println!("{}", "─".repeat(100).dimmed());
+    println!(
+        "{:<4} {:<12} {:<10} {:<30} {:<15} {:<10} {:<12}",
+        "ID", "STATUS", "TYPE", "FILE", "SIZE", "PROGRESS", "SPEED"
+    );
+    println!("{}", "─".repeat(100).dimmed());
+
+    for transfer_arc in &transfers {
+        let transfer = transfer_arc.lock().unwrap();
+        let progress = transfer.get_progress();
+        let status = transfer.get_status();
+
+        let progress_bar = if progress.total_bytes > 0 {
+            let percent = progress.percent();
+            let filled = (percent as usize) / 5; // 20 chars max
+            let empty = 20 - filled;
+            format!(
+                "[{}{}] {}%",
+                "█".repeat(filled),
+                "░".repeat(empty),
+                percent
+            )
+        } else {
+            "[unknown]".to_string()
+        };
+
+        let speed_str = match status {
+            crate::transfer_manager::TransferStatus::Running => {
+                format_speed(progress.speed())
+            }
+            _ => "-".to_string(),
+        };
+
+        println!(
+            "{:<4} {:<12} {:<10} {:<30} {:<15} {:<10} {:<12}",
+            transfer.id,
+            status.to_string(),
+            transfer.direction.to_string(),
+            if transfer.file_name.len() > 30 {
+                format!("{}...", &transfer.file_name[..27])
+            } else {
+                transfer.file_name.clone()
+            },
+            format_bytes(progress.total_bytes),
+            progress_bar,
+            speed_str,
+        );
+
+        if let Some(ref error) = transfer.error_message {
+            println!("     {}: {}", "Error".red(), error);
+        }
+    }
+
+    println!("{}", "─".repeat(100).dimmed());
+    println!(
+        "  {} Active: {} | Total: {} | Use 'jobs <id>' for details | 'cancel <id>' to cancel",
+        "Summary:".cyan(),
+        manager.active_count(),
+        total_transfers
+    );
+}
+
+/// Print detailed information about a specific transfer
+pub fn print_job_details(manager: &TransferManager, id: usize) {
+    if let Some(transfer_arc) = manager.get_transfer(id) {
+        let transfer = transfer_arc.lock().unwrap();
+        let progress = transfer.get_progress();
+        let status = transfer.get_status();
+
+        println!("{}", format!("Transfer #{}", id).bright_cyan());
+        println!("{}", "═".repeat(60).dimmed());
+        println!("  {}: {}", "File".bright_white(), transfer.file_name);
+        println!("  {}: {}", "Direction".bright_white(), transfer.direction);
+        println!("  {}: {}", "Status".bright_white(), status);
+        println!("  {}: {}", "Remote Path".bright_white(), transfer.remote_path);
+        println!("  {}: {}", "Local Path".bright_white(), transfer.local_path);
+        println!("{}", "─".repeat(60).dimmed());
+
+        if progress.total_bytes > 0 {
+            println!(
+                "  {}: {} / {} ({}%)",
+                "Progress".bright_white(),
+                format_bytes(progress.bytes_transferred),
+                format_bytes(progress.total_bytes),
+                progress.percent()
+            );
+
+            let progress_bar = {
+                let percent = progress.percent();
+                let filled = (percent as usize * 40) / 100;
+                let empty = 40 - filled;
+                format!(
+                    "[{}{}] {}%",
+                    "█".repeat(filled).cyan(),
+                    "░".repeat(empty).dimmed(),
+                    percent
+                )
+            };
+            println!("  {}", progress_bar);
+        } else {
+            println!("  {}: {}", "Progress".bright_white(), "Unknown size");
+        }
+
+        if matches!(status, crate::transfer_manager::TransferStatus::Running) {
+            println!("  {}: {}", "Speed".bright_white(), format_speed(progress.speed()));
+            if let Some(eta) = progress.eta() {
+                println!("  {}: {}", "ETA".bright_white(), format_duration(eta));
+            }
+        }
+
+        println!("{}", "─".repeat(60).dimmed());
+        println!("  {}: {}", "Started".bright_white(), {
+            use std::time::UNIX_EPOCH;
+            let duration = transfer.started_at.duration_since(UNIX_EPOCH).unwrap();
+            let secs = duration.as_secs();
+            format!("{}", chrono::DateTime::from_timestamp(secs as i64, 0).unwrap().format("%Y-%m-%d %H:%M:%S"))
+        });
+
+        if let Some(completed) = transfer.completed_at {
+            println!("  {}: {}", "Completed".bright_white(), {
+                use std::time::UNIX_EPOCH;
+                let duration = completed.duration_since(UNIX_EPOCH).unwrap();
+                let secs = duration.as_secs();
+                format!("{}", chrono::DateTime::from_timestamp(secs as i64, 0).unwrap().format("%Y-%m-%d %H:%M:%S"))
+            });
+        }
+
+        println!("  {}: {}", "Duration".bright_white(), format_duration(transfer.duration()));
+
+        if let Some(ref error) = transfer.error_message {
+            println!("{}", "─".repeat(60).dimmed());
+            println!("  {}: {}", "Error".red(), error);
+        }
+
+        println!("{}", "═".repeat(60).dimmed());
+    } else {
+        eprintln!("{}", format!("Transfer #{} not found", id).red());
+    }
 }

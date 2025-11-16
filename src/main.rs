@@ -3,7 +3,9 @@ use clap::{Parser, Subcommand};
 
 mod common;
 mod ftp_client;
+mod ftp_transfer;
 mod sftp_client;
+mod transfer_manager;
 
 #[derive(Parser)]
 #[command(name = "rustyftp")]

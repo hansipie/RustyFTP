@@ -189,6 +189,28 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 ---
 
+## 🔄 Parité FTP/SFTP
+
+### ⭐ 19. Transferts en arrière-plan pour SFTP
+**Problème :** SFTP n'a pas de transferts en arrière-plan contrairement à FTP
+- [ ] Créer module `sftp_transfer.rs` (similaire à `ftp_transfer.rs`)
+- [ ] Implémenter `background_sftp_download()`
+- [ ] Implémenter `background_sftp_upload()`
+- [ ] Détecter la syntaxe `&` dans les commandes `get` et `put`
+- [ ] Passer `remote_dir` aux fonctions de transfert
+- [ ] Créer nouvelle connexion SSH/SFTP pour chaque transfert en arrière-plan
+- [ ] Activer l'utilisation du `TransferManager` (actuellement instancié mais inutilisé)
+- [ ] Rendre fonctionnelles les commandes `jobs`, `cancel`, `clear-jobs` pour SFTP
+
+**Status actuel :**
+- ✅ FTP : Transferts en arrière-plan avec `get file &` et `put file &`
+- ❌ SFTP : Pas de support `&`, TransferManager inutilisé, commandes jobs non fonctionnelles
+- ✅ FTP : Bug du répertoire courant corrigé (2025-11-16)
+
+**Note :** Haute priorité pour avoir une parité fonctionnelle entre FTP et SFTP
+
+---
+
 ## 📋 Plan d'implémentation suggéré
 
 ### ✅ Phase 1 : Fondations (Haute priorité) - COMPLÉTÉE
@@ -210,11 +232,14 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 12. 💡 Logging (#11)
 13. 💡 Mode verbose (#14)
 
-### Phase 4 : Features avancées (Nice to have)
-14. 💡 Mode synchronisation (#9)
-15. 💡 Transfer resume (#16)
-16. 💡 Parallel transfers (#17)
-17. 💡 Clipboard integration (#18)
+### Phase 4 : Parité FTP/SFTP (Haute priorité)
+14. ⭐ Transferts en arrière-plan SFTP (#19)
+
+### Phase 5 : Features avancées (Nice to have)
+15. 💡 Mode synchronisation (#9)
+16. 💡 Transfer resume (#16)
+17. 💡 Parallel transfers (#17)
+18. 💡 Clipboard integration (#18)
 
 ---
 
@@ -245,5 +270,5 @@ tracing-subscriber = "0.3"   # Logging (#11) [optionnel]
 
 ---
 
-**Dernière mise à jour :** 2025-11-14
-**Status global :** ✅ Phase 1 complétée - 🚧 Phase 2 en cours (#6 complété)
+**Dernière mise à jour :** 2025-11-16
+**Status global :** ✅ Phase 1 complétée - 🚧 Phase 2 en cours (#6 complété) - ⭐ Bug transferts FTP en arrière-plan corrigé

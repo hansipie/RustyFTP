@@ -1,104 +1,123 @@
 # RustyFTP
 
-Un client FTP et SFTP en ligne de commande écrit en Rust, offrant une interface interactive pour gérer vos fichiers sur des serveurs distants.
+A modern, feature-rich FTP/SFTP command-line client written in Rust with an interactive interface for managing files on remote servers.
 
-## Fonctionnalités
+## Features
 
-- Support du protocole **FTP** (File Transfer Protocol)
-- Support du protocole **SFTP** (SSH File Transfer Protocol)
-- Support de **FTPS** (FTP sécurisé)
-- Interface interactive en ligne de commande
-- Saisie sécurisée du mot de passe
-- Commandes intuitives pour la gestion des fichiers
+### Protocol Support
+- **FTP** - Standard File Transfer Protocol
+- **FTPS** - FTP over TLS/SSL (secure mode)
+- **SFTP** - SSH File Transfer Protocol
 
-## Prérequis
+### User Interface
+- **Interactive REPL** with command history
+- **Auto-completion** for commands and remote paths
+- **Smart prompt** with intelligent truncation for long paths
+- **Colorized output** for better readability
+- **Progress bars** with transfer speed and ETA
+- **Interactive cancellation** (ESC key during transfers)
 
-- Rust 1.86.0 ou supérieur
-- Cargo (gestionnaire de paquets Rust)
+### File Operations
+- Upload and download files with progress tracking
+- Directory navigation and management
+- File and directory operations (rename, delete, create)
+- Local file system commands (lcd, lpwd, lls)
+- Transfer management with jobs system
 
-## Installation
+## Quick Start
 
-### Cloner et compiler le projet
+### Prerequisites
+
+- Rust 1.86.0 or higher
+- Cargo (Rust package manager)
+
+### Installation
+
+Clone and build the project:
 
 ```bash
-git clone <votre-repo>
+git clone <your-repo>
 cd rustyftp
 cargo build --release
 ```
 
-L'exécutable sera généré dans `target/release/rustyftp` (ou `rustyftp.exe` sur Windows).
+The executable will be generated at `target/release/rustyftp` (or `rustyftp.exe` on Windows).
 
-## Utilisation
+### Basic Usage
 
-### Syntaxe générale
-
+Connect to an FTP server:
 ```bash
-rustyftp <COMMANDE> [OPTIONS]
+# Standard FTP
+rustyftp ftp --host ftp.example.com --user john
+
+# Secure FTPS
+rustyftp ftp --host secure.example.com --user john --secure
+
+# Custom port
+rustyftp ftp --host example.com --port 2121 --user john
 ```
 
-### Se connecter en FTP
-
+Connect to an SFTP server:
 ```bash
-# FTP standard
-rustyftp ftp --host <serveur> --user <utilisateur>
+# Standard SFTP (port 22)
+rustyftp sftp --host ssh.example.com --user admin
 
-# FTP avec port personnalisé
-rustyftp ftp --host <serveur> --port <port> --user <utilisateur>
-
-# FTP sécurisé (FTPS)
-rustyftp ftp --host <serveur> --user <utilisateur> --secure
+# Custom port
+rustyftp sftp --host example.com --port 2222 --user admin
 ```
 
-### Se connecter en SFTP
+### Development Usage
 
+Run with cargo:
 ```bash
-# SFTP standard (port 22)
-rustyftp sftp --host <serveur> --user <utilisateur>
-
-# SFTP avec port personnalisé
-rustyftp sftp --host <serveur> --port <port> --user <utilisateur>
-```
-
-### Exemples
-
-```bash
-# Connexion FTP à un serveur
 cargo run -- ftp --host ftp.example.com --user john
-
-# Connexion SFTP à un serveur
 cargo run -- sftp --host ssh.example.com --user admin
-
-# Connexion FTPS avec port personnalisé
-cargo run -- ftp --host secure.example.com --port 990 --user john --secure
 ```
 
-## Commandes interactives
+## Interactive Commands
 
-Une fois connecté au serveur, vous disposez des commandes suivantes :
+Once connected, you have access to these commands:
 
-### Commandes communes (FTP et SFTP)
+### Remote File Operations (FTP & SFTP)
 
-| Commande | Description | Exemple |
-|----------|-------------|---------|
-| `help` | Afficher l'aide | `help` |
-| `ls [chemin]` | Lister les fichiers | `ls` ou `ls /dossier` |
-| `pwd` | Afficher le répertoire courant | `pwd` |
-| `cd <répertoire>` | Changer de répertoire | `cd /home/user` |
-| `mkdir <répertoire>` | Créer un répertoire | `mkdir nouveau_dossier` |
-| `rmdir <répertoire>` | Supprimer un répertoire | `rmdir ancien_dossier` |
-| `get <distant> [local]` | Télécharger un fichier | `get fichier.txt` |
-| `put <local> [distant]` | Envoyer un fichier | `put document.pdf` |
-| `delete <fichier>` | Supprimer un fichier | `delete old_file.txt` |
-| `rename <ancien> <nouveau>` | Renommer un fichier | `rename old.txt new.txt` |
-| `quit` | Quitter et se déconnecter | `quit` |
+| Command | Aliases | Description | Example |
+|---------|---------|-------------|---------|
+| `help` | - | Display help | `help` |
+| `ls` | `list` | List files in directory | `ls` or `ls /folder` |
+| `pwd` | - | Print working directory | `pwd` |
+| `cd` | - | Change directory | `cd /home/user` |
+| `mkdir` | - | Create directory | `mkdir new_folder` |
+| `rmdir` | - | Remove directory | `rmdir old_folder` |
+| `get` | `download` | Download file | `get file.txt` |
+| `put` | `upload` | Upload file | `put document.pdf` |
+| `delete` | `rm` | Delete file | `delete old_file.txt` |
+| `rename` | `mv` | Rename file | `rename old.txt new.txt` |
+| `quit` | `exit`, `bye` | Disconnect and quit | `quit` |
 
-### Commandes spécifiques SFTP
+### Local File Operations
 
-| Commande | Description | Exemple |
-|----------|-------------|---------|
-| `stat <fichier>` | Afficher les statistiques d'un fichier | `stat fichier.txt` |
+| Command | Description | Example |
+|---------|-------------|---------|
+| `lcd <path>` | Change local directory | `lcd /home/user` |
+| `lpwd` | Print local working directory | `lpwd` |
+| `lls [path]` | List local files | `lls` |
 
-### Exemples d'utilisation interactive
+### Transfer Management
+
+| Command | Description | Example |
+|---------|-------------|---------|
+| `jobs` | List all transfers | `jobs` |
+| `jobs <id>` | Show transfer details | `jobs 1` |
+| `cancel <id>` | Cancel a transfer | `cancel 1` |
+| `clear-jobs` | Clear transfer history | `clear-jobs` |
+
+### SFTP-Specific Commands
+
+| Command | Description | Example |
+|---------|-------------|---------|
+| `stat <file>` | Display file statistics | `stat file.txt` |
+
+### Interactive Session Example
 
 ```
 ftp> ls
@@ -109,100 +128,163 @@ ftp> cd documents
 Changed directory to documents
 
 ftp> get important.pdf
+[====================] 100% 2.3 MB/s ETA: 0s
 Downloaded important.pdf to important.pdf
 
+ftp> lpwd
+/home/local/user
+
 ftp> put local_file.txt remote_file.txt
+[====================] 100% 1.8 MB/s ETA: 0s
 Uploaded local_file.txt to remote_file.txt
+
+ftp> jobs
+ID  Status      Type      Remote File         Size      Progress
+1   Completed   Download  important.pdf       2.3 MB    100%
+2   Completed   Upload    remote_file.txt     1.5 MB    100%
 
 ftp> quit
 Disconnecting...
 ```
 
-## Options de ligne de commande
+## Command-Line Options
 
-### Pour FTP
+### FTP Command
 
 ```
+rustyftp ftp [OPTIONS]
+
 Options:
-  -h, --host <HOST>      Nom d'hôte ou adresse IP du serveur
-  -p, --port <PORT>      Numéro de port (défaut: 21)
-  -u, --user <USER>      Nom d'utilisateur
-  -s, --secure           Utiliser FTP sécurisé (FTPS)
-      --help             Afficher l'aide
+  -h, --host <HOST>      Server hostname or IP address
+  -p, --port <PORT>      Port number (default: 21)
+  -u, --user <USER>      Username
+  -s, --secure           Use secure FTP (FTPS)
+      --help             Display help
 ```
 
-### Pour SFTP
+### SFTP Command
 
 ```
+rustyftp sftp [OPTIONS]
+
 Options:
-  -h, --host <HOST>      Nom d'hôte ou adresse IP du serveur
-  -p, --port <PORT>      Numéro de port (défaut: 22)
-  -u, --user <USER>      Nom d'utilisateur
-      --help             Afficher l'aide
+  -h, --host <HOST>      Server hostname or IP address
+  -p, --port <PORT>      Port number (default: 22)
+  -u, --user <USER>      Username
+      --help             Display help
 ```
 
-## Dépendances
+## Architecture
 
-Le projet utilise les crates Rust suivantes :
+RustyFTP follows a modular design with protocol-specific implementations:
 
-- **clap** (4.5) - Parsing des arguments de ligne de commande
-- **suppaftp** (6.0) - Client FTP/FTPS
-- **ssh2** (0.9) - Client SSH/SFTP
-- **anyhow** (1.0) - Gestion des erreurs
-- **rpassword** (7.3) - Saisie sécurisée du mot de passe
+- **main.rs** - Entry point and CLI argument parsing
+- **common.rs** - Shared functionality between FTP and SFTP
+- **ftp_client.rs** - FTP/FTPS client implementation
+- **sftp_client.rs** - SFTP client implementation
+- **transfer_manager.rs** - Background transfer management
 
-## Sécurité
+For detailed technical documentation, see [docs/README.md](docs/README.md).
 
-- Les mots de passe sont saisis de manière sécurisée et ne s'affichent pas à l'écran
-- Support du chiffrement via FTPS et SFTP
-- Aucun stockage des identifiants en clair
+## Dependencies
 
-## Développement
+### Core Libraries
+- **clap** 4.5 - Command-line argument parsing
+- **anyhow** 1.0 - Error handling
+- **rpassword** 7.3 - Secure password input
 
-### Compiler en mode debug
+### Protocol Libraries
+- **suppaftp** 6.0 - FTP/FTPS client
+- **ssh2** 0.9 - SSH/SFTP client
+
+### User Interface
+- **rustyline** 14.0 - Interactive readline with history and completion
+- **owo-colors** 4.0 - Output colorization
+- **indicatif** 0.17 - Progress bars
+- **crossterm** 0.28 - Terminal control and key detection
+
+### Utilities
+- **dirs** 5.0 - System directory paths
+- **chrono** 0.4 - Date and time handling
+
+## Security
+
+- Passwords are entered securely without echoing to the screen
+- Support for encrypted connections via FTPS and SFTP
+- No credential storage in plaintext
+- Secure authentication methods
+
+## Development
+
+### Building
 
 ```bash
+# Debug build
 cargo build
-```
 
-### Compiler en mode release (optimisé)
-
-```bash
+# Optimized release build
 cargo build --release
 ```
 
-### Exécuter les tests
+### Testing
 
 ```bash
 cargo test
 ```
 
-### Exécuter avec cargo
+### Linting
 
 ```bash
-cargo run -- ftp --host example.com --user admin
+cargo clippy
 ```
 
-## Structure du projet
+### Documentation
 
-```
-rustyftp/
-├── Cargo.toml           # Configuration et dépendances
-├── README.md            # Ce fichier
-└── src/
-    ├── main.rs          # Point d'entrée et parsing des arguments
-    ├── ftp_client.rs    # Implémentation du client FTP/FTPS
-    └── sftp_client.rs   # Implémentation du client SFTP
+```bash
+cargo doc --open
 ```
 
-## Licence
+## Project Structure
 
-Ce projet est fourni à des fins éducatives.
+```
+RustyFTP/
+├── src/
+│   ├── main.rs              # Entry point and CLI parsing
+│   ├── common.rs            # Shared functionality
+│   ├── ftp_client.rs        # FTP/FTPS client
+│   ├── sftp_client.rs       # SFTP client
+│   └── transfer_manager.rs  # Transfer management
+├── docs/
+│   ├── README.md            # Technical documentation
+│   └── background-transfers.md  # Background transfer guide
+├── Cargo.toml               # Project dependencies and config
+├── CLAUDE.md                # Claude Code instructions
+├── TODO.md                  # Feature roadmap
+└── README.md                # This file
+```
 
-## Contribution
+## Documentation
 
-Les contributions sont les bienvenues ! N'hésitez pas à ouvrir une issue ou une pull request.
+- [Technical Documentation](docs/README.md) - Detailed architecture and development guide
+- [Background Transfers](docs/background-transfers.md) - Transfer management guide
+- [Feature Roadmap](TODO.md) - Planned features and improvements
 
-## Auteur
+## Contributing
 
-Créé avec Rust et Claude Code
+Contributions are welcome! Please follow these steps:
+
+1. Update TODO.md to document planned features
+2. Follow existing code patterns and architecture
+3. Test on both FTP and SFTP protocols
+4. Update relevant documentation
+5. Submit a pull request
+
+For detailed contribution guidelines, see [docs/README.md](docs/README.md).
+
+## License
+
+This project is provided for educational purposes.
+
+## Authors
+
+Created with Rust and Claude Code
