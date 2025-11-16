@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use owo_colors::OwoColorize;
 use std::path::Path;
 
-use crate::transfer_manager::{TransferManager, TransferTask};
+use crate::transfer_manager::{TransferManager, TransferTask, BatchTransferTask, FileStatus};
 
 /// Background SFTP download function
 pub fn background_sftp_download(
@@ -267,4 +267,331 @@ fn perform_sftp_upload(
     }
 
     Ok(())
+}
+
+/// Background SFTP batch download function
+pub fn background_sftp_batch_download(
+    host: String,
+    port: u16,
+    user: String,
+    password: String,
+    remote_dir: String,
+    task: Arc<Mutex<BatchTransferTask>>,
+    manager: Arc<TransferManager>,
+) {
+    thread::spawn(move || {
+        let result = perform_sftp_batch_download(
+            &host,
+            port,
+            &user,
+            &password,
+            &remote_dir,
+            &task,
+        );
+
+        let transfer_id = {
+            let mut task_lock = task.lock().unwrap();
+            match result {
+                Ok(_) => {
+                    task_lock.mark_completed();
+                    let completed = task_lock.completed_count();
+                    let failed = task_lock.failed_count();
+                    println!("\n{}", format!("✓ Batch transfer #{} completed: {} succeeded, {} failed",
+                        task_lock.id, completed, failed).green());
+                }
+                Err(e) => {
+                    task_lock.mark_failed();
+                    eprintln!("\n{}", format!("✗ Batch transfer #{} failed: {}", task_lock.id, e).red());
+                }
+            }
+            task_lock.id
+        };
+
+        // Move transfer to completed list
+        manager.complete_batch_transfer(transfer_id);
+    });
+}
+
+fn perform_sftp_batch_download(
+    host: &str,
+    port: u16,
+    user: &str,
+    password: &str,
+    remote_dir: &str,
+    task: &Arc<Mutex<BatchTransferTask>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Connect to SSH server
+    let tcp = TcpStream::connect(format!("{}:{}", host, port))?;
+    let mut sess = Session::new()?;
+    sess.set_tcp_stream(tcp);
+    sess.handshake()?;
+    sess.userauth_password(user, password)?;
+
+    // Create SFTP session
+    let sftp = sess.sftp()?;
+
+    let mut total_transferred = 0u64;
+
+    // Process files from current_index onwards
+    loop {
+        // Check for cancellation
+        if task.lock().unwrap().is_cancelled() {
+            break;
+        }
+
+        // Get current file info
+        let (current_idx, file_info) = {
+            let mut task_lock = task.lock().unwrap();
+            let idx = task_lock.current_index;
+
+            if idx >= task_lock.files.len() {
+                // All files processed
+                break;
+            }
+
+            let file_info = task_lock.files[idx].clone();
+            task_lock.files[idx].status = FileStatus::InProgress;
+            (idx, file_info)
+        };
+
+        // Download this file
+        let download_result = download_single_sftp_file(
+            &sftp,
+            &file_info.remote_path,
+            &file_info.local_path,
+            remote_dir,
+            task,
+            &mut total_transferred,
+        );
+
+        // Update file status
+        {
+            let mut task_lock = task.lock().unwrap();
+            match download_result {
+                Ok(bytes) => {
+                    task_lock.files[current_idx].status = FileStatus::Completed;
+                    task_lock.files[current_idx].bytes_transferred = bytes;
+                }
+                Err(e) => {
+                    task_lock.files[current_idx].status = FileStatus::Failed;
+                    task_lock.files[current_idx].error_message = Some(format!("{}", e));
+                }
+            }
+
+            // Move to next file
+            task_lock.current_index += 1;
+        }
+    }
+
+    Ok(())
+}
+
+fn download_single_sftp_file(
+    sftp: &ssh2::Sftp,
+    remote_file: &str,
+    local_file: &str,
+    remote_dir: &str,
+    task: &Arc<Mutex<BatchTransferTask>>,
+    total_transferred: &mut u64,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    // Resolve full remote path
+    let full_remote_path = if remote_file.starts_with('/') {
+        remote_file.to_string()
+    } else {
+        format!("{}/{}", remote_dir.trim_end_matches('/'), remote_file)
+    };
+
+    // Open remote file
+    let mut remote = sftp.open(Path::new(&full_remote_path))?;
+
+    // Open/create local file
+    let mut local = std::fs::File::create(local_file)?;
+
+    let mut file_bytes = 0u64;
+    let mut buffer = [0u8; 8192];
+
+    loop {
+        // Check for cancellation
+        if task.lock().unwrap().is_cancelled() {
+            return Err("Transfer cancelled by user".into());
+        }
+
+        match remote.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => {
+                local.write_all(&buffer[..n])?;
+                file_bytes += n as u64;
+
+                // Update global progress
+                *total_transferred += n as u64;
+                task.lock().unwrap().update_global_progress(*total_transferred);
+            }
+            Err(e) => return Err(Box::new(e)),
+        }
+    }
+
+    Ok(file_bytes)
+}
+
+/// Background SFTP batch upload function
+pub fn background_sftp_batch_upload(
+    host: String,
+    port: u16,
+    user: String,
+    password: String,
+    remote_dir: String,
+    task: Arc<Mutex<BatchTransferTask>>,
+    manager: Arc<TransferManager>,
+) {
+    thread::spawn(move || {
+        let result = perform_sftp_batch_upload(
+            &host,
+            port,
+            &user,
+            &password,
+            &remote_dir,
+            &task,
+        );
+
+        let transfer_id = {
+            let mut task_lock = task.lock().unwrap();
+            match result {
+                Ok(_) => {
+                    task_lock.mark_completed();
+                    let completed = task_lock.completed_count();
+                    let failed = task_lock.failed_count();
+                    println!("\n{}", format!("✓ Batch transfer #{} completed: {} succeeded, {} failed",
+                        task_lock.id, completed, failed).green());
+                }
+                Err(e) => {
+                    task_lock.mark_failed();
+                    eprintln!("\n{}", format!("✗ Batch transfer #{} failed: {}", task_lock.id, e).red());
+                }
+            }
+            task_lock.id
+        };
+
+        // Move transfer to completed list
+        manager.complete_batch_transfer(transfer_id);
+    });
+}
+
+fn perform_sftp_batch_upload(
+    host: &str,
+    port: u16,
+    user: &str,
+    password: &str,
+    remote_dir: &str,
+    task: &Arc<Mutex<BatchTransferTask>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Connect to SSH server
+    let tcp = TcpStream::connect(format!("{}:{}", host, port))?;
+    let mut sess = Session::new()?;
+    sess.set_tcp_stream(tcp);
+    sess.handshake()?;
+    sess.userauth_password(user, password)?;
+
+    // Create SFTP session
+    let sftp = sess.sftp()?;
+
+    let mut total_transferred = 0u64;
+
+    // Process files from current_index onwards
+    loop {
+        // Check for cancellation
+        if task.lock().unwrap().is_cancelled() {
+            break;
+        }
+
+        // Get current file info
+        let (current_idx, file_info) = {
+            let mut task_lock = task.lock().unwrap();
+            let idx = task_lock.current_index;
+
+            if idx >= task_lock.files.len() {
+                // All files processed
+                break;
+            }
+
+            let file_info = task_lock.files[idx].clone();
+            task_lock.files[idx].status = FileStatus::InProgress;
+            (idx, file_info)
+        };
+
+        // Upload this file
+        let upload_result = upload_single_sftp_file(
+            &sftp,
+            &file_info.local_path,
+            &file_info.remote_path,
+            remote_dir,
+            task,
+            &mut total_transferred,
+        );
+
+        // Update file status
+        {
+            let mut task_lock = task.lock().unwrap();
+            match upload_result {
+                Ok(bytes) => {
+                    task_lock.files[current_idx].status = FileStatus::Completed;
+                    task_lock.files[current_idx].bytes_transferred = bytes;
+                }
+                Err(e) => {
+                    task_lock.files[current_idx].status = FileStatus::Failed;
+                    task_lock.files[current_idx].error_message = Some(format!("{}", e));
+                }
+            }
+
+            // Move to next file
+            task_lock.current_index += 1;
+        }
+    }
+
+    Ok(())
+}
+
+fn upload_single_sftp_file(
+    sftp: &ssh2::Sftp,
+    local_file: &str,
+    remote_file: &str,
+    remote_dir: &str,
+    task: &Arc<Mutex<BatchTransferTask>>,
+    total_transferred: &mut u64,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    // Open local file
+    let mut local = std::fs::File::open(local_file)?;
+    let file_size = local.metadata()?.len();
+
+    // Resolve full remote path
+    let full_remote_path = if remote_file.starts_with('/') {
+        remote_file.to_string()
+    } else {
+        format!("{}/{}", remote_dir.trim_end_matches('/'), remote_file)
+    };
+
+    // Create remote file
+    let mut remote = sftp.create(Path::new(&full_remote_path))?;
+
+    let mut buffer = [0u8; 8192];
+
+    loop {
+        // Check for cancellation
+        if task.lock().unwrap().is_cancelled() {
+            return Err("Transfer cancelled by user".into());
+        }
+
+        match local.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => {
+                remote.write_all(&buffer[..n])?;
+
+                // Update global progress
+                *total_transferred += n as u64;
+                task.lock().unwrap().update_global_progress(*total_transferred);
+            }
+            Err(e) => return Err(Box::new(e)),
+        }
+    }
+
+    Ok(file_size)
 }

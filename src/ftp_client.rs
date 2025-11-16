@@ -16,7 +16,7 @@ use crate::help::print_ftp_command_help;
 use crate::listing::{FileEntry, SortBy, print_simple, print_detailed, sort_entries};
 use crate::transfer_manager::{TransferManager, TransferDirection, format_bytes};
 use crate::ftp_transfer::{background_ftp_download, background_ftp_upload};
-use std::sync::Arc;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 /// Reconnect to FTP server (used after transfer cancellation)
 fn reconnect_ftp(host: &str, port: u16, user: &str, password: &str, _secure: bool) -> Result<FtpStream> {
@@ -542,14 +542,18 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                     }
                     "mget" => {
                         use crate::pattern::filter_by_pattern;
+                        use crate::transfer_manager::{BatchFileInfo, TransferDirection};
+                        use crate::ftp_transfer::background_ftp_batch_download;
 
                         if parts.len() < 2 {
-                            eprintln!("{}", "Usage: mget <pattern>".red());
+                            eprintln!("{}", "Usage: mget <pattern> [&]".red());
                             eprintln!("  Example: mget *.txt");
+                            eprintln!("  Example: mget *.pdf & (background mode)");
                             continue;
                         }
 
                         let pattern = &parts[1];
+                        let background = parts.len() > 2 && parts[2] == "&";
 
                         // Get list of files from current directory
                         match ftp.list(None) {
@@ -583,14 +587,57 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                 }
                                 println!();
 
+                                // Handle background mode
+                                if background {
+                                    // Prepare file info for batch transfer
+                                    let mut batch_files = Vec::new();
+                                    for remote_file in &matching_files {
+                                        let file_size = ftp.size(remote_file).ok().map(|s| s as u64).unwrap_or(0);
+                                        batch_files.push(BatchFileInfo::new(
+                                            remote_file.clone(),
+                                            remote_file.clone(),  // remote_path
+                                            remote_file.clone(),  // local_path (same as filename)
+                                            file_size,
+                                        ));
+                                    }
+
+                                    // Create batch transfer task
+                                    let task = transfer_manager.create_batch_transfer(
+                                        pattern.to_string(),
+                                        TransferDirection::Download,
+                                        batch_files,
+                                    );
+
+                                    let task_id = task.lock().unwrap().id;
+
+                                    // Spawn background transfer
+                                    background_ftp_batch_download(
+                                        host_str.clone(),
+                                        port,
+                                        user_str.clone(),
+                                        password_str.clone(),
+                                        current_dir.clone(),
+                                        task,
+                                        Arc::clone(&transfer_manager),
+                                    );
+
+                                    println!("{}", format!("✓ Batch transfer #{} started in background for pattern '{}'", task_id, pattern).green());
+                                    println!("{}", "  Use 'jobs' to monitor progress, 'cancel <id>' to cancel".dimmed());
+                                    continue;
+                                }
+
                                 // Download each file
                                 let mut success_count = 0;
                                 let mut error_count = 0;
                                 let mut cancelled = false;
+                                let mut backgrounded = false;
+                                let background_flag = Arc::new(AtomicBool::new(false));
 
-                                for remote_file in &matching_files {
-                                    if cancelled {
-                                        println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                for (file_idx, remote_file) in matching_files.iter().enumerate() {
+                                    if cancelled || backgrounded {
+                                        if cancelled {
+                                            println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                        }
                                         break;
                                     }
 
@@ -599,6 +646,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                     let file_size = ftp.size(remote_file).ok();
                                     let pb = create_simple_progress_bar(remote_file, file_size.map(|s| s as u64));
 
+                                    let bg_flag_clone = Arc::clone(&background_flag);
                                     let result = ftp.retr(remote_file, |stream| {
                                         let mut file = std::fs::File::create(remote_file)
                                             .map_err(FtpError::ConnectionError)?;
@@ -614,10 +662,11 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                                     ));
                                                 }
                                                 KeyAction::Background => {
-                                                    // For batch transfers, we can't easily background individual files
-                                                    // Just show a message and continue
-                                                    println!();
-                                                    println!("{}", "Note: Background mode not supported for batch transfers. Use ESC to cancel.".yellow());
+                                                    pb.abandon_with_message(format!("Moving to background..."));
+                                                    bg_flag_clone.store(true, Ordering::Relaxed);
+                                                    return Err(FtpError::ConnectionError(
+                                                        std::io::Error::new(std::io::ErrorKind::Interrupted, "Moving to background")
+                                                    ));
                                                 }
                                                 KeyAction::None => {}
                                             }
@@ -645,6 +694,43 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                             if e.to_string().contains("cancelled by user") {
                                                 eprintln!("{}", format!("✗ {}: Cancelled", remote_file).yellow());
                                                 cancelled = true;
+                                            } else if e.to_string().contains("Moving to background") {
+                                                backgrounded = true;
+                                                println!();
+                                                println!("{}", "Moving batch transfer to background...".yellow());
+
+                                                // Prepare remaining files for background transfer
+                                                let mut batch_files = Vec::new();
+                                                for remaining_file in matching_files.iter().skip(file_idx) {
+                                                    let size = ftp.size(remaining_file).ok().map(|s| s as u64).unwrap_or(0);
+                                                    batch_files.push(BatchFileInfo::new(
+                                                        remaining_file.clone(),
+                                                        remaining_file.clone(),
+                                                        remaining_file.clone(),
+                                                        size,
+                                                    ));
+                                                }
+
+                                                // Create and spawn batch transfer
+                                                let task = transfer_manager.create_batch_transfer(
+                                                    pattern.to_string(),
+                                                    TransferDirection::Download,
+                                                    batch_files,
+                                                );
+                                                let task_id = task.lock().unwrap().id;
+
+                                                background_ftp_batch_download(
+                                                    host_str.clone(),
+                                                    port,
+                                                    user_str.clone(),
+                                                    password_str.clone(),
+                                                    current_dir.clone(),
+                                                    task,
+                                                    Arc::clone(&transfer_manager),
+                                                );
+
+                                                println!("{}", format!("✓ Batch transfer #{} continues in background", task_id).green());
+                                                println!("{}", "  Use 'jobs' to monitor progress".dimmed());
                                             } else {
                                                 eprintln!("{}", format!("✗ {}: {}", remote_file, e).red());
                                             }
@@ -673,22 +759,29 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                     }
                                 }
 
-                                println!();
-                                println!("{}", format!("Summary: {} succeeded, {} failed", success_count, error_count).bold());
+                                // Only show summary if not backgrounded
+                                if !backgrounded {
+                                    println!();
+                                    println!("{}", format!("Summary: {} succeeded, {} failed", success_count, error_count).bold());
+                                }
                             }
                             Err(e) => eprintln!("{}", format!("Error listing files: {}", e).red()),
                         }
                     }
                     "mput" => {
                         use glob::glob;
+                        use crate::transfer_manager::{BatchFileInfo, TransferDirection};
+                        use crate::ftp_transfer::background_ftp_batch_upload;
 
                         if parts.len() < 2 {
-                            eprintln!("{}", "Usage: mput <pattern>".red());
+                            eprintln!("{}", "Usage: mput <pattern> [&]".red());
                             eprintln!("  Example: mput *.txt");
+                            eprintln!("  Example: mput *.pdf & (background mode)");
                             continue;
                         }
 
                         let pattern = &parts[1];
+                        let background = parts.len() > 2 && parts[2] == "&";
 
                         // Use glob to find matching local files
                         match glob(pattern) {
@@ -712,14 +805,62 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                 }
                                 println!();
 
+                                // Handle background mode
+                                if background {
+                                    // Prepare file info for batch transfer
+                                    let mut batch_files = Vec::new();
+                                    for local_file in &matching_files {
+                                        let file_size = std::fs::metadata(local_file).ok().map(|m| m.len()).unwrap_or(0);
+                                        let remote_file = std::path::Path::new(local_file)
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .unwrap_or(local_file);
+
+                                        batch_files.push(BatchFileInfo::new(
+                                            local_file.clone(),  // filename (display)
+                                            remote_file.to_string(),  // remote_path
+                                            local_file.clone(),  // local_path
+                                            file_size,
+                                        ));
+                                    }
+
+                                    // Create batch transfer task
+                                    let task = transfer_manager.create_batch_transfer(
+                                        pattern.to_string(),
+                                        TransferDirection::Upload,
+                                        batch_files,
+                                    );
+
+                                    let task_id = task.lock().unwrap().id;
+
+                                    // Spawn background transfer
+                                    background_ftp_batch_upload(
+                                        host_str.clone(),
+                                        port,
+                                        user_str.clone(),
+                                        password_str.clone(),
+                                        current_dir.clone(),
+                                        task,
+                                        Arc::clone(&transfer_manager),
+                                    );
+
+                                    println!("{}", format!("✓ Batch transfer #{} started in background for pattern '{}'", task_id, pattern).green());
+                                    println!("{}", "  Use 'jobs' to monitor progress, 'cancel <id>' to cancel".dimmed());
+                                    continue;
+                                }
+
                                 // Upload each file
                                 let mut success_count = 0;
                                 let mut error_count = 0;
                                 let mut cancelled = false;
+                                let mut backgrounded = false;
+                                let background_flag = Arc::new(AtomicBool::new(false));
 
-                                for local_file in &matching_files {
-                                    if cancelled {
-                                        println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                for (file_idx, local_file) in matching_files.iter().enumerate() {
+                                    if cancelled || backgrounded {
+                                        if cancelled {
+                                            println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                        }
                                         break;
                                     }
 
@@ -740,11 +881,12 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                                 inner: std::fs::File,
                                                 pb: ProgressBar,
                                                 cancelled: std::sync::Arc<std::sync::Mutex<bool>>,
+                                                backgrounded: std::sync::Arc<AtomicBool>,
                                             }
 
                                             impl Read for ProgressReader {
                                                 fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                                                    // Check for cancellation
+                                                    // Check for cancellation or background
                                                     match check_key_action() {
                                                         KeyAction::Cancel => {
                                                             self.pb.abandon_with_message("Cancelled");
@@ -757,8 +899,12 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                                             ));
                                                         }
                                                         KeyAction::Background => {
-                                                            println!();
-                                                            println!("{}", "Note: Background mode not supported for batch transfers. Use ESC to cancel.".yellow());
+                                                            self.pb.abandon_with_message("Moving to background...");
+                                                            self.backgrounded.store(true, Ordering::Relaxed);
+                                                            return Err(std::io::Error::new(
+                                                                std::io::ErrorKind::Interrupted,
+                                                                "Moving to background"
+                                                            ));
                                                         }
                                                         KeyAction::None => {}
                                                     }
@@ -774,6 +920,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                                 inner: file,
                                                 pb: pb.clone(),
                                                 cancelled: cancelled_flag.clone(),
+                                                backgrounded: Arc::clone(&background_flag),
                                             };
 
                                             match ftp.put_file(remote_file, &mut reader) {
@@ -786,6 +933,48 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                                     if e.to_string().contains("cancelled by user") {
                                                         eprintln!("{}", format!("✗ {}: Cancelled", local_file).yellow());
                                                         cancelled = true;
+                                                    } else if e.to_string().contains("Moving to background") {
+                                                        backgrounded = true;
+                                                        println!();
+                                                        println!("{}", "Moving batch transfer to background...".yellow());
+
+                                                        // Prepare remaining files for background transfer
+                                                        let mut batch_files = Vec::new();
+                                                        for remaining_file in matching_files.iter().skip(file_idx) {
+                                                            let size = std::fs::metadata(remaining_file).ok().map(|m| m.len()).unwrap_or(0);
+                                                            let remote_name = std::path::Path::new(remaining_file)
+                                                                .file_name()
+                                                                .and_then(|n| n.to_str())
+                                                                .unwrap_or(remaining_file);
+
+                                                            batch_files.push(BatchFileInfo::new(
+                                                                remaining_file.clone(),
+                                                                remote_name.to_string(),
+                                                                remaining_file.clone(),
+                                                                size,
+                                                            ));
+                                                        }
+
+                                                        // Create and spawn batch transfer
+                                                        let task = transfer_manager.create_batch_transfer(
+                                                            pattern.to_string(),
+                                                            TransferDirection::Upload,
+                                                            batch_files,
+                                                        );
+                                                        let task_id = task.lock().unwrap().id;
+
+                                                        background_ftp_batch_upload(
+                                                            host_str.clone(),
+                                                            port,
+                                                            user_str.clone(),
+                                                            password_str.clone(),
+                                                            current_dir.clone(),
+                                                            task,
+                                                            Arc::clone(&transfer_manager),
+                                                        );
+
+                                                        println!("{}", format!("✓ Batch transfer #{} continues in background", task_id).green());
+                                                        println!("{}", "  Use 'jobs' to monitor progress".dimmed());
                                                     } else {
                                                         eprintln!("{}", format!("✗ {}: {}", local_file, e).red());
                                                     }
@@ -820,8 +1009,11 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                     }
                                 }
 
-                                println!();
-                                println!("{}", format!("Summary: {} succeeded, {} failed", success_count, error_count).bold());
+                                // Only show summary if not backgrounded
+                                if !backgrounded {
+                                    println!();
+                                    println!("{}", format!("Summary: {} succeeded, {} failed", success_count, error_count).bold());
+                                }
                             }
                             Err(e) => eprintln!("{}", format!("Error reading pattern: {}", e).red()),
                         }

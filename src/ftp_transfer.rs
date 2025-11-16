@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use suppaftp::{FtpStream, FtpError};
 use owo_colors::OwoColorize;
 
-use crate::transfer_manager::{TransferManager, TransferTask};
+use crate::transfer_manager::{TransferManager, TransferTask, BatchTransferTask, FileStatus};
 
 /// Background FTP download function
 pub fn background_ftp_download(
@@ -269,5 +269,344 @@ fn perform_ftp_upload(
         Err(e) => {
             Err(Box::new(e) as Box<dyn std::error::Error>)
         }
+    }
+}
+
+/// Background FTP batch download function
+pub fn background_ftp_batch_download(
+    host: String,
+    port: u16,
+    user: String,
+    password: String,
+    remote_dir: String,
+    task: Arc<Mutex<BatchTransferTask>>,
+    manager: Arc<TransferManager>,
+) {
+    thread::spawn(move || {
+        let result = perform_ftp_batch_download(
+            &host,
+            port,
+            &user,
+            &password,
+            &remote_dir,
+            &task,
+        );
+
+        let transfer_id = {
+            let mut task_lock = task.lock().unwrap();
+            match result {
+                Ok(_) => {
+                    task_lock.mark_completed();
+                    let completed = task_lock.completed_count();
+                    let failed = task_lock.failed_count();
+                    println!("\n{}", format!("✓ Batch transfer #{} completed: {} succeeded, {} failed",
+                        task_lock.id, completed, failed).green());
+                }
+                Err(e) => {
+                    task_lock.mark_failed();
+                    eprintln!("\n{}", format!("✗ Batch transfer #{} failed: {}", task_lock.id, e).red());
+                }
+            }
+            task_lock.id
+        };
+
+        // Move transfer to completed list
+        manager.complete_batch_transfer(transfer_id);
+    });
+}
+
+fn perform_ftp_batch_download(
+    host: &str,
+    port: u16,
+    user: &str,
+    password: &str,
+    remote_dir: &str,
+    task: &Arc<Mutex<BatchTransferTask>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Connect to FTP server
+    let mut ftp = FtpStream::connect(format!("{}:{}", host, port))?;
+    ftp.login(user, password)?;
+
+    // Set binary mode for all transfers
+    ftp.transfer_type(suppaftp::types::FileType::Binary)?;
+
+    // Change to the remote directory
+    ftp.cwd(remote_dir)?;
+
+    let mut total_transferred = 0u64;
+
+    // Process files from current_index onwards
+    loop {
+        // Check for cancellation
+        if task.lock().unwrap().is_cancelled() {
+            break;
+        }
+
+        // Get current file info
+        let (current_idx, file_info) = {
+            let mut task_lock = task.lock().unwrap();
+            let idx = task_lock.current_index;
+
+            if idx >= task_lock.files.len() {
+                // All files processed
+                break;
+            }
+
+            let file_info = task_lock.files[idx].clone();
+            task_lock.files[idx].status = FileStatus::InProgress;
+            (idx, file_info)
+        };
+
+        // Download this file
+        let download_result = download_single_file(
+            &mut ftp,
+            &file_info.remote_path,
+            &file_info.local_path,
+            task,
+            &mut total_transferred,
+        );
+
+        // Update file status
+        {
+            let mut task_lock = task.lock().unwrap();
+            match download_result {
+                Ok(bytes) => {
+                    task_lock.files[current_idx].status = FileStatus::Completed;
+                    task_lock.files[current_idx].bytes_transferred = bytes;
+                }
+                Err(e) => {
+                    task_lock.files[current_idx].status = FileStatus::Failed;
+                    task_lock.files[current_idx].error_message = Some(format!("{}", e));
+                }
+            }
+
+            // Move to next file
+            task_lock.current_index += 1;
+        }
+    }
+
+    Ok(())
+}
+
+fn download_single_file(
+    ftp: &mut FtpStream,
+    remote_file: &str,
+    local_file: &str,
+    task: &Arc<Mutex<BatchTransferTask>>,
+    total_transferred: &mut u64,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    // Open/create local file for writing
+    let mut file = std::fs::File::create(local_file)
+        .map_err(|e| FtpError::ConnectionError(e))?;
+
+    let mut file_bytes = 0u64;
+
+    // Perform download
+    let task_clone = Arc::clone(task);
+    let result = ftp.retr(remote_file, |stream| {
+        let mut buffer = [0u8; 8192];
+
+        loop {
+            // Check for cancellation
+            if task_clone.lock().unwrap().is_cancelled() {
+                return Err(FtpError::ConnectionError(
+                    std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled by user")
+                ));
+            }
+
+            match stream.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => {
+                    file.write_all(&buffer[..n])
+                        .map_err(FtpError::ConnectionError)?;
+                    file_bytes += n as u64;
+
+                    // Update global progress
+                    *total_transferred += n as u64;
+                    task_clone.lock().unwrap().update_global_progress(*total_transferred);
+                }
+                Err(e) => return Err(FtpError::ConnectionError(e)),
+            }
+        }
+
+        Ok(())
+    });
+
+    result.map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+    Ok(file_bytes)
+}
+
+/// Background FTP batch upload function
+pub fn background_ftp_batch_upload(
+    host: String,
+    port: u16,
+    user: String,
+    password: String,
+    remote_dir: String,
+    task: Arc<Mutex<BatchTransferTask>>,
+    manager: Arc<TransferManager>,
+) {
+    thread::spawn(move || {
+        let result = perform_ftp_batch_upload(
+            &host,
+            port,
+            &user,
+            &password,
+            &remote_dir,
+            &task,
+        );
+
+        let transfer_id = {
+            let mut task_lock = task.lock().unwrap();
+            match result {
+                Ok(_) => {
+                    task_lock.mark_completed();
+                    let completed = task_lock.completed_count();
+                    let failed = task_lock.failed_count();
+                    println!("\n{}", format!("✓ Batch transfer #{} completed: {} succeeded, {} failed",
+                        task_lock.id, completed, failed).green());
+                }
+                Err(e) => {
+                    task_lock.mark_failed();
+                    eprintln!("\n{}", format!("✗ Batch transfer #{} failed: {}", task_lock.id, e).red());
+                }
+            }
+            task_lock.id
+        };
+
+        // Move transfer to completed list
+        manager.complete_batch_transfer(transfer_id);
+    });
+}
+
+fn perform_ftp_batch_upload(
+    host: &str,
+    port: u16,
+    user: &str,
+    password: &str,
+    remote_dir: &str,
+    task: &Arc<Mutex<BatchTransferTask>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Connect to FTP server
+    let mut ftp = FtpStream::connect(format!("{}:{}", host, port))?;
+    ftp.login(user, password)?;
+
+    // Set binary mode for all transfers
+    ftp.transfer_type(suppaftp::types::FileType::Binary)?;
+
+    // Change to the remote directory
+    ftp.cwd(remote_dir)?;
+
+    let mut total_transferred = 0u64;
+
+    // Process files from current_index onwards
+    loop {
+        // Check for cancellation
+        if task.lock().unwrap().is_cancelled() {
+            break;
+        }
+
+        // Get current file info
+        let (current_idx, file_info) = {
+            let mut task_lock = task.lock().unwrap();
+            let idx = task_lock.current_index;
+
+            if idx >= task_lock.files.len() {
+                // All files processed
+                break;
+            }
+
+            let file_info = task_lock.files[idx].clone();
+            task_lock.files[idx].status = FileStatus::InProgress;
+            (idx, file_info)
+        };
+
+        // Upload this file
+        let upload_result = upload_single_file(
+            &mut ftp,
+            &file_info.local_path,
+            &file_info.remote_path,
+            task,
+            &mut total_transferred,
+        );
+
+        // Update file status
+        {
+            let mut task_lock = task.lock().unwrap();
+            match upload_result {
+                Ok(bytes) => {
+                    task_lock.files[current_idx].status = FileStatus::Completed;
+                    task_lock.files[current_idx].bytes_transferred = bytes;
+                }
+                Err(e) => {
+                    task_lock.files[current_idx].status = FileStatus::Failed;
+                    task_lock.files[current_idx].error_message = Some(format!("{}", e));
+                }
+            }
+
+            // Move to next file
+            task_lock.current_index += 1;
+        }
+    }
+
+    Ok(())
+}
+
+fn upload_single_file(
+    ftp: &mut FtpStream,
+    local_file: &str,
+    remote_file: &str,
+    task: &Arc<Mutex<BatchTransferTask>>,
+    total_transferred: &mut u64,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    // Open local file
+    let file = std::fs::File::open(local_file)?;
+    let file_size = file.metadata()?.len();
+
+    // Create a wrapper that updates progress and checks for cancellation
+    struct ProgressReader<R> {
+        inner: R,
+        task: Arc<Mutex<BatchTransferTask>>,
+        total_transferred: Arc<Mutex<u64>>,
+    }
+
+    impl<R: Read> Read for ProgressReader<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            // Check for cancellation
+            if self.task.lock().unwrap().is_cancelled() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "Transfer cancelled by user"
+                ));
+            }
+
+            let n = self.inner.read(buf)?;
+
+            // Update total transferred
+            let mut total = self.total_transferred.lock().unwrap();
+            *total += n as u64;
+
+            // Update global progress
+            self.task.lock().unwrap().update_global_progress(*total);
+
+            Ok(n)
+        }
+    }
+
+    let total_arc = Arc::new(Mutex::new(*total_transferred));
+    let mut reader = ProgressReader {
+        inner: file,
+        task: Arc::clone(task),
+        total_transferred: Arc::clone(&total_arc),
+    };
+
+    let result = ftp.put_file(remote_file, &mut reader);
+
+    // Update the outer total_transferred
+    *total_transferred = *total_arc.lock().unwrap();
+
+    match result {
+        Ok(_) => Ok(file_size),
+        Err(e) => Err(Box::new(e) as Box<dyn std::error::Error>),
     }
 }

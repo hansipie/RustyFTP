@@ -31,6 +31,15 @@ pub enum TransferStatus {
     Cancelled,
 }
 
+/// Status of an individual file within a batch transfer
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FileStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Failed,
+}
+
 impl std::fmt::Display for TransferStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -38,6 +47,17 @@ impl std::fmt::Display for TransferStatus {
             TransferStatus::Completed => write!(f, "{}", "Completed".green()),
             TransferStatus::Failed => write!(f, "{}", "Failed".red()),
             TransferStatus::Cancelled => write!(f, "{}", "Cancelled".yellow()),
+        }
+    }
+}
+
+impl std::fmt::Display for FileStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FileStatus::Pending => write!(f, "{}", "Pending".dimmed()),
+            FileStatus::InProgress => write!(f, "{}", "In Progress".cyan()),
+            FileStatus::Completed => write!(f, "{}", "Completed".green()),
+            FileStatus::Failed => write!(f, "{}", "Failed".red()),
         }
     }
 }
@@ -200,10 +220,140 @@ impl TransferTask {
     }
 }
 
+/// Information about a single file within a batch transfer
+#[derive(Debug, Clone)]
+pub struct BatchFileInfo {
+    pub filename: String,
+    pub remote_path: String,
+    pub local_path: String,
+    pub status: FileStatus,
+    pub bytes_transferred: u64,
+    pub total_bytes: u64,
+    pub error_message: Option<String>,
+}
+
+impl BatchFileInfo {
+    pub fn new(filename: String, remote_path: String, local_path: String, total_bytes: u64) -> Self {
+        Self {
+            filename,
+            remote_path,
+            local_path,
+            status: FileStatus::Pending,
+            bytes_transferred: 0,
+            total_bytes,
+            error_message: None,
+        }
+    }
+
+    pub fn percent(&self) -> u8 {
+        if self.total_bytes == 0 {
+            0
+        } else {
+            ((self.bytes_transferred as f64 / self.total_bytes as f64) * 100.0) as u8
+        }
+    }
+}
+
+/// Information about a batch transfer task
+pub struct BatchTransferTask {
+    pub id: TransferId,
+    pub pattern: String,
+    pub direction: TransferDirection,
+    pub files: Vec<BatchFileInfo>,
+    pub current_index: usize,
+    pub status: Arc<Mutex<TransferStatus>>,
+    pub cancel_flag: Arc<AtomicBool>,
+    pub started_at: SystemTime,
+    pub completed_at: Option<SystemTime>,
+    pub global_progress: Arc<Mutex<ProgressInfo>>,
+}
+
+impl BatchTransferTask {
+    pub fn new(
+        id: TransferId,
+        pattern: String,
+        direction: TransferDirection,
+        files: Vec<BatchFileInfo>,
+    ) -> Self {
+        // Calculate total bytes for all files
+        let total_bytes: u64 = files.iter().map(|f| f.total_bytes).sum();
+
+        Self {
+            id,
+            pattern,
+            direction,
+            files,
+            current_index: 0,
+            status: Arc::new(Mutex::new(TransferStatus::Running)),
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            started_at: SystemTime::now(),
+            completed_at: None,
+            global_progress: Arc::new(Mutex::new(ProgressInfo::new(total_bytes))),
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel_flag.load(Ordering::Relaxed)
+    }
+
+    pub fn cancel(&self) {
+        self.cancel_flag.store(true, Ordering::Relaxed);
+        if let Ok(mut status) = self.status.lock() {
+            *status = TransferStatus::Cancelled;
+        }
+    }
+
+    pub fn mark_completed(&mut self) {
+        if let Ok(mut status) = self.status.lock() {
+            *status = TransferStatus::Completed;
+        }
+        self.completed_at = Some(SystemTime::now());
+    }
+
+    pub fn mark_failed(&mut self) {
+        if let Ok(mut status) = self.status.lock() {
+            *status = TransferStatus::Failed;
+        }
+        self.completed_at = Some(SystemTime::now());
+    }
+
+    pub fn get_status(&self) -> TransferStatus {
+        *self.status.lock().unwrap()
+    }
+
+    pub fn update_global_progress(&self, total_transferred: u64) {
+        if let Ok(mut progress) = self.global_progress.lock() {
+            progress.bytes_transferred = total_transferred;
+        }
+    }
+
+    pub fn get_global_progress(&self) -> ProgressInfo {
+        self.global_progress.lock().unwrap().clone()
+    }
+
+    pub fn completed_count(&self) -> usize {
+        self.files.iter().filter(|f| f.status == FileStatus::Completed).count()
+    }
+
+    pub fn failed_count(&self) -> usize {
+        self.files.iter().filter(|f| f.status == FileStatus::Failed).count()
+    }
+
+    pub fn duration(&self) -> Duration {
+        if let Some(completed) = self.completed_at {
+            completed.duration_since(self.started_at).unwrap_or_default()
+        } else {
+            SystemTime::now().duration_since(self.started_at).unwrap_or_default()
+        }
+    }
+}
+
 /// Manager for background transfers
 pub struct TransferManager {
     active_transfers: Arc<Mutex<HashMap<TransferId, Arc<Mutex<TransferTask>>>>>,
     completed_transfers: Arc<Mutex<VecDeque<Arc<Mutex<TransferTask>>>>>,
+    active_batch_transfers: Arc<Mutex<HashMap<TransferId, Arc<Mutex<BatchTransferTask>>>>>,
+    completed_batch_transfers: Arc<Mutex<VecDeque<Arc<Mutex<BatchTransferTask>>>>>,
     next_id: Arc<AtomicUsize>,
     max_history: usize,
 }
@@ -213,6 +363,8 @@ impl TransferManager {
         Self {
             active_transfers: Arc::new(Mutex::new(HashMap::new())),
             completed_transfers: Arc::new(Mutex::new(VecDeque::new())),
+            active_batch_transfers: Arc::new(Mutex::new(HashMap::new())),
+            completed_batch_transfers: Arc::new(Mutex::new(VecDeque::new())),
             next_id: Arc::new(AtomicUsize::new(1)),
             max_history: 50,
         }
@@ -315,6 +467,79 @@ impl TransferManager {
 
     pub fn active_count(&self) -> usize {
         self.active_transfers.lock().unwrap().len()
+    }
+
+    // Batch transfer methods
+
+    pub fn create_batch_transfer(
+        &self,
+        pattern: String,
+        direction: TransferDirection,
+        files: Vec<BatchFileInfo>,
+    ) -> Arc<Mutex<BatchTransferTask>> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let task = Arc::new(Mutex::new(BatchTransferTask::new(
+            id,
+            pattern,
+            direction,
+            files,
+        )));
+
+        self.active_batch_transfers.lock().unwrap().insert(id, Arc::clone(&task));
+        task
+    }
+
+    pub fn complete_batch_transfer(&self, id: TransferId) {
+        if let Some(task) = self.active_batch_transfers.lock().unwrap().remove(&id) {
+            let mut completed = self.completed_batch_transfers.lock().unwrap();
+            completed.push_back(task);
+
+            // Keep only the last max_history transfers
+            while completed.len() > self.max_history {
+                completed.pop_front();
+            }
+        }
+    }
+
+    pub fn cancel_batch_transfer(&self, id: TransferId) -> bool {
+        if let Some(task) = self.active_batch_transfers.lock().unwrap().get(&id) {
+            task.lock().unwrap().cancel();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn get_batch_transfer(&self, id: TransferId) -> Option<Arc<Mutex<BatchTransferTask>>> {
+        self.active_batch_transfers.lock().unwrap().get(&id).cloned()
+            .or_else(|| {
+                self.completed_batch_transfers.lock().unwrap()
+                    .iter()
+                    .find(|t| t.lock().unwrap().id == id)
+                    .cloned()
+            })
+    }
+
+    pub fn list_active_batch_transfers(&self) -> Vec<Arc<Mutex<BatchTransferTask>>> {
+        self.active_batch_transfers.lock().unwrap().values().cloned().collect()
+    }
+
+    pub fn list_all_batch_transfers(&self) -> Vec<Arc<Mutex<BatchTransferTask>>> {
+        let mut transfers = self.list_active_batch_transfers();
+        transfers.extend(self.completed_batch_transfers.lock().unwrap().iter().cloned());
+        transfers.sort_by_key(|t| t.lock().unwrap().id);
+        transfers
+    }
+
+    pub fn clear_completed_batches(&self) -> usize {
+        let mut completed = self.completed_batch_transfers.lock().unwrap();
+        let count = completed.len();
+        completed.clear();
+        count
+    }
+
+    pub fn active_batch_count(&self) -> usize {
+        self.active_batch_transfers.lock().unwrap().len()
     }
 }
 
