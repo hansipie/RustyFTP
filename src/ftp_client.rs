@@ -586,8 +586,14 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                 // Download each file
                                 let mut success_count = 0;
                                 let mut error_count = 0;
+                                let mut cancelled = false;
 
                                 for remote_file in &matching_files {
+                                    if cancelled {
+                                        println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                        break;
+                                    }
+
                                     println!("{}", format!("Downloading {}...", remote_file).cyan());
 
                                     let file_size = ftp.size(remote_file).ok();
@@ -599,6 +605,23 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
 
                                         let mut buffer = [0u8; 8192];
                                         loop {
+                                            // Check for user input
+                                            match check_key_action() {
+                                                KeyAction::Cancel => {
+                                                    pb.abandon_with_message(format!("Cancelled {}", remote_file));
+                                                    return Err(FtpError::ConnectionError(
+                                                        std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled by user")
+                                                    ));
+                                                }
+                                                KeyAction::Background => {
+                                                    // For batch transfers, we can't easily background individual files
+                                                    // Just show a message and continue
+                                                    println!();
+                                                    println!("{}", "Note: Background mode not supported for batch transfers. Use ESC to cancel.".yellow());
+                                                }
+                                                KeyAction::None => {}
+                                            }
+
                                             match stream.read(&mut buffer) {
                                                 Ok(0) => break,
                                                 Ok(n) => {
@@ -619,8 +642,33 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                             success_count += 1;
                                         }
                                         Err(e) => {
-                                            eprintln!("{}", format!("✗ {}: {}", remote_file, e).red());
+                                            if e.to_string().contains("cancelled by user") {
+                                                eprintln!("{}", format!("✗ {}: Cancelled", remote_file).yellow());
+                                                cancelled = true;
+                                            } else {
+                                                eprintln!("{}", format!("✗ {}: {}", remote_file, e).red());
+                                            }
                                             error_count += 1;
+                                        }
+                                    }
+                                }
+
+                                // If transfer was cancelled, reconnect to restore connection state
+                                if cancelled {
+                                    println!();
+                                    println!("{}", "Reconnecting to restore connection...".yellow());
+                                    match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
+                                        Ok(new_ftp) => {
+                                            ftp = new_ftp;
+                                            // Restore working directory
+                                            if let Err(e) = ftp.cwd(&current_dir) {
+                                                eprintln!("{}", format!("Warning: Could not restore directory {}: {}", current_dir, e).yellow());
+                                            }
+                                            println!("{}", "Reconnected successfully.".green());
+                                        }
+                                        Err(e) => {
+                                            eprintln!("{}", format!("Error reconnecting: {}", e).red());
+                                            eprintln!("{}", "Connection may be unstable. Consider restarting.".yellow());
                                         }
                                     }
                                 }
@@ -667,8 +715,14 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                 // Upload each file
                                 let mut success_count = 0;
                                 let mut error_count = 0;
+                                let mut cancelled = false;
 
                                 for local_file in &matching_files {
+                                    if cancelled {
+                                        println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                        break;
+                                    }
+
                                     // Extract just the filename (not the full path) for remote
                                     let remote_file = std::path::Path::new(local_file)
                                         .file_name()
@@ -685,19 +739,41 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                             struct ProgressReader {
                                                 inner: std::fs::File,
                                                 pb: ProgressBar,
+                                                cancelled: std::sync::Arc<std::sync::Mutex<bool>>,
                                             }
 
                                             impl Read for ProgressReader {
                                                 fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                                                    // Check for cancellation
+                                                    match check_key_action() {
+                                                        KeyAction::Cancel => {
+                                                            self.pb.abandon_with_message("Cancelled");
+                                                            if let Ok(mut c) = self.cancelled.lock() {
+                                                                *c = true;
+                                                            }
+                                                            return Err(std::io::Error::new(
+                                                                std::io::ErrorKind::Interrupted,
+                                                                "Transfer cancelled by user"
+                                                            ));
+                                                        }
+                                                        KeyAction::Background => {
+                                                            println!();
+                                                            println!("{}", "Note: Background mode not supported for batch transfers. Use ESC to cancel.".yellow());
+                                                        }
+                                                        KeyAction::None => {}
+                                                    }
+
                                                     let n = self.inner.read(buf)?;
                                                     self.pb.inc(n as u64);
                                                     Ok(n)
                                                 }
                                             }
 
+                                            let cancelled_flag = std::sync::Arc::new(std::sync::Mutex::new(false));
                                             let mut reader = ProgressReader {
                                                 inner: file,
                                                 pb: pb.clone(),
+                                                cancelled: cancelled_flag.clone(),
                                             };
 
                                             match ftp.put_file(remote_file, &mut reader) {
@@ -707,7 +783,12 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                                     success_count += 1;
                                                 }
                                                 Err(e) => {
-                                                    eprintln!("{}", format!("✗ {}: {}", local_file, e).red());
+                                                    if e.to_string().contains("cancelled by user") {
+                                                        eprintln!("{}", format!("✗ {}: Cancelled", local_file).yellow());
+                                                        cancelled = true;
+                                                    } else {
+                                                        eprintln!("{}", format!("✗ {}: {}", local_file, e).red());
+                                                    }
                                                     error_count += 1;
                                                 }
                                             }
@@ -715,6 +796,26 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                         Err(e) => {
                                             eprintln!("{}", format!("✗ {}: {}", local_file, e).red());
                                             error_count += 1;
+                                        }
+                                    }
+                                }
+
+                                // If transfer was cancelled, reconnect to restore connection state
+                                if cancelled {
+                                    println!();
+                                    println!("{}", "Reconnecting to restore connection...".yellow());
+                                    match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
+                                        Ok(new_ftp) => {
+                                            ftp = new_ftp;
+                                            // Restore working directory
+                                            if let Err(e) = ftp.cwd(&current_dir) {
+                                                eprintln!("{}", format!("Warning: Could not restore directory {}: {}", current_dir, e).yellow());
+                                            }
+                                            println!("{}", "Reconnected successfully.".green());
+                                        }
+                                        Err(e) => {
+                                            eprintln!("{}", format!("Error reconnecting: {}", e).red());
+                                            eprintln!("{}", "Connection may be unstable. Consider restarting.".yellow());
                                         }
                                     }
                                 }

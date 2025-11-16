@@ -616,8 +616,14 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                 // Download each file
                                 let mut success_count = 0;
                                 let mut error_count = 0;
+                                let mut cancelled = false;
 
                                 for remote_file in &matching_files {
+                                    if cancelled {
+                                        println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                        break;
+                                    }
+
                                     let remote_path = resolve_path(&current_dir, remote_file);
                                     println!("{}", format!("Downloading {}...", remote_file).cyan());
 
@@ -632,6 +638,22 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                                     let mut success = true;
 
                                                     loop {
+                                                        // Check for user input
+                                                        match check_key_action() {
+                                                            KeyAction::Cancel => {
+                                                                pb.abandon_with_message(format!("Cancelled {}", remote_file));
+                                                                eprintln!("{}", format!("✗ {}: Cancelled", remote_file).yellow());
+                                                                cancelled = true;
+                                                                success = false;
+                                                                break;
+                                                            }
+                                                            KeyAction::Background => {
+                                                                println!();
+                                                                println!("{}", "Note: Background mode not supported for batch transfers. Use ESC to cancel.".yellow());
+                                                            }
+                                                            KeyAction::None => {}
+                                                        }
+
                                                         match remote.read(&mut buffer) {
                                                             Ok(0) => break,
                                                             Ok(n) => {
@@ -652,8 +674,10 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                                         pb.finish_with_message(format!("Downloaded {}", remote_file));
                                                         println!("{}", format!("✓ {}", remote_file).green());
                                                         success_count += 1;
-                                                    } else {
+                                                    } else if !cancelled {
                                                         eprintln!("{}", format!("✗ {}: Transfer error", remote_file).red());
+                                                        error_count += 1;
+                                                    } else {
                                                         error_count += 1;
                                                     }
                                                 }
@@ -712,8 +736,14 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                 // Upload each file
                                 let mut success_count = 0;
                                 let mut error_count = 0;
+                                let mut cancelled = false;
 
                                 for local_file in &matching_files {
+                                    if cancelled {
+                                        println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                        break;
+                                    }
+
                                     // Extract just the filename (not the full path) for remote
                                     let filename = std::path::Path::new(local_file)
                                         .file_name()
@@ -734,6 +764,22 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                                     let mut success = true;
 
                                                     loop {
+                                                        // Check for user input
+                                                        match check_key_action() {
+                                                            KeyAction::Cancel => {
+                                                                pb.abandon_with_message(format!("Cancelled {}", local_file));
+                                                                eprintln!("{}", format!("✗ {}: Cancelled", local_file).yellow());
+                                                                cancelled = true;
+                                                                success = false;
+                                                                break;
+                                                            }
+                                                            KeyAction::Background => {
+                                                                println!();
+                                                                println!("{}", "Note: Background mode not supported for batch transfers. Use ESC to cancel.".yellow());
+                                                            }
+                                                            KeyAction::None => {}
+                                                        }
+
                                                         match local.read(&mut buffer) {
                                                             Ok(0) => break,
                                                             Ok(n) => {
@@ -754,8 +800,10 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                                         pb.finish_with_message(format!("Uploaded {}", local_file));
                                                         println!("{}", format!("✓ {}", local_file).green());
                                                         success_count += 1;
-                                                    } else {
+                                                    } else if !cancelled {
                                                         eprintln!("{}", format!("✗ {}: Transfer error", local_file).red());
+                                                        error_count += 1;
+                                                    } else {
                                                         error_count += 1;
                                                     }
                                                 }
