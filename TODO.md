@@ -191,23 +191,23 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 ## 🔄 Parité FTP/SFTP
 
-### ⭐ 19. Transferts en arrière-plan pour SFTP
-**Problème :** SFTP n'a pas de transferts en arrière-plan contrairement à FTP
-- [ ] Créer module `sftp_transfer.rs` (similaire à `ftp_transfer.rs`)
-- [ ] Implémenter `background_sftp_download()`
-- [ ] Implémenter `background_sftp_upload()`
-- [ ] Détecter la syntaxe `&` dans les commandes `get` et `put`
-- [ ] Passer `remote_dir` aux fonctions de transfert
-- [ ] Créer nouvelle connexion SSH/SFTP pour chaque transfert en arrière-plan
-- [ ] Activer l'utilisation du `TransferManager` (actuellement instancié mais inutilisé)
-- [ ] Rendre fonctionnelles les commandes `jobs`, `cancel`, `clear-jobs` pour SFTP
+### ✅ 19. Transferts en arrière-plan pour SFTP
+**Problème :** SFTP n'avait pas de transferts en arrière-plan contrairement à FTP
+- [x] Créer module `sftp_transfer.rs` (similaire à `ftp_transfer.rs`)
+- [x] Implémenter `background_sftp_download()`
+- [x] Implémenter `background_sftp_upload()`
+- [x] Détecter la syntaxe `&` dans les commandes `get` et `put`
+- [x] Passer `remote_dir` aux fonctions de transfert
+- [x] Créer nouvelle connexion SSH/SFTP pour chaque transfert en arrière-plan
+- [x] Activer l'utilisation du `TransferManager` (actuellement instancié mais inutilisé)
+- [x] Rendre fonctionnelles les commandes `jobs`, `cancel`, `clear-jobs` pour SFTP
 
 **Status actuel :**
 - ✅ FTP : Transferts en arrière-plan avec `get file &` et `put file &`
-- ❌ SFTP : Pas de support `&`, TransferManager inutilisé, commandes jobs non fonctionnelles
+- ✅ SFTP : Support `&`, TransferManager utilisé, commandes jobs fonctionnelles
 - ✅ FTP : Bug du répertoire courant corrigé (2025-11-16)
 
-**Note :** Haute priorité pour avoir une parité fonctionnelle entre FTP et SFTP
+**Note :** ✅ COMPLÉTÉ - Parité fonctionnelle totale entre FTP et SFTP
 
 ---
 
@@ -232,8 +232,8 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 12. 💡 Logging (#11)
 13. 💡 Mode verbose (#14)
 
-### Phase 4 : Parité FTP/SFTP (Haute priorité)
-14. ⭐ Transferts en arrière-plan SFTP (#19)
+### Phase 4 : Parité FTP/SFTP (Haute priorité) - ✅ COMPLÉTÉE
+14. ✅ Transferts en arrière-plan SFTP (#19)
 
 ### Phase 5 : Features avancées (Nice to have)
 15. 💡 Mode synchronisation (#9)
@@ -271,4 +271,4 @@ tracing-subscriber = "0.3"   # Logging (#11) [optionnel]
 ---
 
 **Dernière mise à jour :** 2025-11-16
-**Status global :** ✅ Phase 1 complétée - 🚧 Phase 2 en cours (#6 complété) - ⭐ Bug transferts FTP en arrière-plan corrigé
+**Status global :** ✅ Phase 1 complétée - ✅ Phase 4 complétée (Parité FTP/SFTP) - 🚧 Phase 2 en cours (#6 complété)

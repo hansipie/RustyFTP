@@ -165,40 +165,25 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         }
                     }
                     "mkdir" => {
-                        if parts.len() < 2 {
-                            eprintln!("{}", "Usage: mkdir <directory>".red());
-                            continue;
-                        }
+                        validate_args!(parts, 2, "Usage: mkdir <directory>");
                         match ftp.mkdir(&parts[1]) {
                             Ok(_) => println!("{}", format!("Created directory {}", parts[1]).green()),
                             Err(e) => eprintln!("{}", format!("Error creating directory: {}", e).red()),
                         }
                     }
                     "rmdir" => {
-                        if parts.len() < 2 {
-                            eprintln!("{}", "Usage: rmdir <directory>".red());
-                            continue;
-                        }
+                        validate_args!(parts, 2, "Usage: rmdir <directory>");
                         match ftp.rmdir(&parts[1]) {
                             Ok(_) => println!("{}", format!("Removed directory {}", parts[1]).green()),
                             Err(e) => eprintln!("{}", format!("Error removing directory: {}", e).red()),
                         }
                     }
                     "get" | "download" => {
-                        if parts.len() < 2 {
-                            eprintln!("{}", "Usage: get <remote_file> [local_file] [&]".red());
-                            eprintln!("       Add & at the end to run in background");
-                            continue;
-                        }
+                        validate_args!(parts, 2, "Usage: get <remote_file> [local_file] [&]", 
+                                      "       Add & at the end to run in background");
 
-                        // Check if last argument is &
-                        let background = parts.last().map(|s| s.as_str() == "&").unwrap_or(false);
-                        let arg_count = if background { parts.len() - 1 } else { parts.len() };
-
-                        if arg_count < 2 {
-                            eprintln!("{}", "Usage: get <remote_file> [local_file] [&]".red());
-                            continue;
-                        }
+                        let (background, arg_count) = check_background!(parts);
+                        validate_args!(parts, arg_count, "Usage: get <remote_file> [local_file] [&]");
 
                         let remote_file = &parts[1];
                         let local_file = if arg_count > 2 { &parts[2] } else { remote_file };
@@ -418,20 +403,14 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         }
                     }
                     "delete" | "rm" => {
-                        if parts.len() < 2 {
-                            eprintln!("{}", "Usage: delete <file>".red());
-                            continue;
-                        }
+                        validate_args!(parts, 2, "Usage: delete <file>");
                         match ftp.rm(&parts[1]) {
                             Ok(_) => println!("{}", format!("Deleted {}", parts[1]).green()),
                             Err(e) => eprintln!("{}", format!("Error deleting file: {}", e).red()),
                         }
                     }
                     "rename" | "mv" => {
-                        if parts.len() < 3 {
-                            eprintln!("{}", "Usage: rename <old_name> <new_name>".red());
-                            continue;
-                        }
+                        validate_args!(parts, 3, "Usage: rename <old_name> <new_name>");
                         match ftp.rename(&parts[1], &parts[2]) {
                             Ok(_) => println!("{}", format!("Renamed {} to {}", parts[1], parts[2]).green()),
                             Err(e) => eprintln!("{}", format!("Error renaming file: {}", e).red()),

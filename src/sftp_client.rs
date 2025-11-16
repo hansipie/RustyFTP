@@ -6,15 +6,16 @@ use rustyline::Editor;
 use ssh2::Session;
 use std::net::TcpStream;
 use std::path::Path;
-use indicatif::{ProgressBar, ProgressStyle};
 use std::io::{Read, Write};
 
 use crate::common::{
     CommandCompleter, format_prompt, get_history_path, KeyAction, check_key_action,
     execute_lcd, execute_lpwd, execute_lls, print_sftp_help, print_jobs, print_job_details,
-    parse_command_line,
+    parse_command_line, create_simple_progress_bar,
 };
-use crate::transfer_manager::TransferManager;
+use crate::transfer_manager::{TransferManager, TransferDirection};
+use crate::sftp_transfer::{background_sftp_download, background_sftp_upload};
+use std::sync::Arc;
 
 /// Resolve a path (absolute or relative) against the current directory
 fn resolve_path(current_dir: &str, path: &str) -> String {
@@ -48,8 +49,13 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
     println!("{}", "Connected successfully!".green());
     println!("Type 'help' for available commands");
 
+    // Store credentials for background transfers
+    let host_str = host.to_string();
+    let user_str = user.to_string();
+    let password_str = password.to_string();
+
     // Create transfer manager for background transfers
-    let transfer_manager = TransferManager::new();
+    let transfer_manager = Arc::new(TransferManager::new());
 
     // Get initial working directory
     let mut current_dir = sftp.realpath(Path::new("."))
@@ -192,10 +198,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "mkdir" => {
-                        if parts.len() < 2 {
-                            eprintln!("{}", "Usage: mkdir <directory>".red());
-                            continue;
-                        }
+                        validate_args!(parts, 2, "Usage: mkdir <directory>");
                         let target_path = resolve_path(&current_dir, &parts[1]);
                         match sftp.mkdir(Path::new(&target_path), 0o755) {
                             Ok(_) => println!("{}", format!("Created directory {}", target_path).green()),
@@ -203,10 +206,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "rmdir" => {
-                        if parts.len() < 2 {
-                            eprintln!("{}", "Usage: rmdir <directory>".red());
-                            continue;
-                        }
+                        validate_args!(parts, 2, "Usage: rmdir <directory>");
                         let target_path = resolve_path(&current_dir, &parts[1]);
                         match sftp.rmdir(Path::new(&target_path)) {
                             Ok(_) => println!("{}", format!("Removed directory {}", target_path).green()),
@@ -214,188 +214,214 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "get" | "download" => {
-                        if parts.len() < 2 {
-                            eprintln!("{}", "Usage: get <remote_file> [local_file]".red());
-                            continue;
-                        }
-                        let remote_file = resolve_path(&current_dir, &parts[1]);
-                        let local_file = parts.get(2).map(|s| s.as_str()).unwrap_or(&parts[1]);
+                        validate_args!(parts, 2, "Usage: get <remote_file> [local_file] [&]",
+                                      "       Add & at the end to run in background");
 
-                        match sftp.open(Path::new(&remote_file)) {
-                            Ok(mut remote) => {
-                                // Get file size for progress bar
-                                let file_size = remote.stat().ok().map(|s| s.size);
-                                
-                                match std::fs::File::create(local_file) {
-                                    Ok(mut local) => {
-                                        // Setup progress bar
-                                        let pb = if let Some(size) = file_size {
-                                            if let Some(size_val) = size {
-                                                let pb = ProgressBar::new(size_val);
-                                                pb.set_style(ProgressStyle::default_bar()
-                                                    .template("{msg} [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta}) {dim}- ESC to cancel{dim}")
-                                                    .unwrap()
-                                                    .progress_chars("#>-"));
-                                                pb.set_message(format!("Downloading {}", parts[1]));
-                                                Some(pb)
-                                            } else {
-                                                let pb = ProgressBar::new_spinner();
-                                                pb.set_message(format!("Downloading {} (unknown size) {}", parts[1], "- ESC to cancel".dimmed()));
-                                                Some(pb)
-                                            }
-                                        } else {
-                                            let pb = ProgressBar::new_spinner();
-                                            pb.set_message(format!("Downloading {} (unknown size) - Press ESC to cancel", parts[1]));
-                                            Some(pb)
-                                        };
-                                        
-                                        let mut buffer = [0u8; 8192];
-                                        let mut total_bytes = 0u64;
-                                        let mut cancelled = false;
-                                        loop {
-                                            // Check for ESC to cancel
-                                            match check_key_action() {
-                                                KeyAction::Cancel => {
-                                                    if let Some(ref pb) = pb {
+                        let (background, arg_count) = check_background!(parts);
+                        validate_args!(parts, arg_count, "Usage: get <remote_file> [local_file] [&]");
+
+                        let remote_file = &parts[1];
+                        let local_file = if arg_count > 2 { &parts[2] } else { remote_file };
+
+                        if background {
+                            // Background transfer
+                            let full_remote_path = resolve_path(&current_dir, remote_file);
+                            
+                            // Try to get file size
+                            let file_size = sftp.stat(Path::new(&full_remote_path))
+                                .ok()
+                                .and_then(|s| s.size)
+                                .unwrap_or(0);
+
+                            let task = transfer_manager.create_transfer(
+                                remote_file.to_string(),
+                                full_remote_path.clone(),
+                                local_file.to_string(),
+                                TransferDirection::Download,
+                                file_size,
+                            );
+
+                            let task_id = task.lock().unwrap().id;
+                            println!("{}", format!("Started background transfer #{} ({})", task_id, remote_file).cyan());
+                            println!("  Use 'jobs' to monitor progress");
+
+                            background_sftp_download(
+                                host_str.clone(),
+                                port,
+                                user_str.clone(),
+                                password_str.clone(),
+                                full_remote_path,
+                                local_file.to_string(),
+                                current_dir.clone(),
+                                task,
+                                Arc::clone(&transfer_manager),
+                            );
+                        } else {
+                            // Foreground transfer
+                            let remote_path = resolve_path(&current_dir, remote_file);
+                            
+                            match sftp.open(Path::new(&remote_path)) {
+                                Ok(mut remote) => {
+                                    // Get file size for progress bar
+                                    let file_size = remote.stat().ok().and_then(|s| s.size);
+                                    let pb = create_simple_progress_bar(remote_file, file_size);
+                                    
+                                    match std::fs::File::create(local_file) {
+                                        Ok(mut local) => {
+                                            let mut buffer = [0u8; 8192];
+                                            let mut total_bytes = 0u64;
+                                            let mut cancelled = false;
+                                            loop {
+                                                // Check for ESC to cancel
+                                                match check_key_action() {
+                                                    KeyAction::Cancel => {
                                                         pb.finish_with_message(format!("Download cancelled by user"));
+                                                        cancelled = true;
+                                                        break;
                                                     }
-                                                    cancelled = true;
-                                                    break;
+                                                    KeyAction::None => {}
                                                 }
-                                                KeyAction::None => {}
-                                            }
-                                            
-                                            match remote.read(&mut buffer) {
-                                                Ok(0) => break,
-                                                Ok(n) => {
-                                                    match local.write_all(&buffer[..n]) {
-                                                        Ok(_) => {
-                                                            total_bytes += n as u64;
-                                                            if let Some(ref pb) = pb {
+                                                
+                                                match remote.read(&mut buffer) {
+                                                    Ok(0) => break,
+                                                    Ok(n) => {
+                                                        match local.write_all(&buffer[..n]) {
+                                                            Ok(_) => {
+                                                                total_bytes += n as u64;
                                                                 pb.inc(n as u64);
                                                             }
-                                                        }
-                                                        Err(e) => {
-                                                            eprintln!("{}", format!("Error writing file: {}", e).red());
-                                                            break;
+                                                            Err(e) => {
+                                                                eprintln!("{}", format!("Error writing file: {}", e).red());
+                                                                break;
+                                                            }
                                                         }
                                                     }
-                                                }
-                                                Err(e) => {
-                                                    eprintln!("{}", format!("Error reading file: {}", e).red());
-                                                    break;
+                                                    Err(e) => {
+                                                        eprintln!("{}", format!("Error reading file: {}", e).red());
+                                                        break;
+                                                    }
                                                 }
                                             }
-                                        }
-                                        
-                                        if cancelled {
-                                            eprintln!("{}", "✗ Transfer cancelled by user".yellow());
-                                        } else {
-                                            if let Some(pb) = pb {
-                                                pb.finish_with_message(format!("Downloaded {}", parts[1]));
+                                            
+                                            if cancelled {
+                                                eprintln!("{}", "✗ Transfer cancelled by user".yellow());
+                                            } else {
+                                                pb.finish_with_message(format!("Downloaded {}", remote_file));
+                                                println!("{}", format!("✓ Successfully downloaded {} ({} bytes) to {}",
+                                                    remote_file, total_bytes, local_file).green());
                                             }
-                                            println!("{}", format!("✓ Successfully downloaded {} ({} bytes) to {}",
-                                                parts[1], total_bytes, local_file).green());
                                         }
+                                        Err(e) => eprintln!("{}", format!("Error creating local file: {}", e).red()),
                                     }
-                                    Err(e) => eprintln!("{}", format!("Error creating local file: {}", e).red()),
                                 }
+                                Err(e) => eprintln!("{}", format!("Error opening remote file: {}", e).red()),
                             }
-                            Err(e) => eprintln!("{}", format!("Error opening remote file: {}", e).red()),
                         }
                     }
                     "put" | "upload" => {
-                        if parts.len() < 2 {
-                            eprintln!("{}", "Usage: put <local_file> [remote_file]".red());
-                            continue;
-                        }
-                        let local_file = &parts[1];
-                        let remote_file = if let Some(remote) = parts.get(2) {
-                            resolve_path(&current_dir, remote)
-                        } else {
-                            resolve_path(&current_dir, local_file)
-                        };
+                        validate_args!(parts, 2, "Usage: put <local_file> [remote_file] [&]",
+                                      "       Add & at the end to run in background");
 
-                        match std::fs::File::open(local_file) {
-                            Ok(mut local) => {
-                                // Get file size for progress bar
-                                let file_size = local.metadata().ok().map(|m| m.len());
-                                
-                                match sftp.create(Path::new(&remote_file)) {
-                                    Ok(mut remote) => {
-                                        // Setup progress bar
-                                        let pb = if let Some(size) = file_size {
-                                            let pb = ProgressBar::new(size);
-                                            pb.set_style(ProgressStyle::default_bar()
-                                                .template("{msg} [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta}) - Press ESC to cancel")
-                                                .unwrap()
-                                                .progress_chars("#>-"));
-                                            pb.set_message(format!("Uploading {}", local_file));
-                                            Some(pb)
-                                        } else {
-                                            None
-                                        };
-                                        
-                                        let mut buffer = [0u8; 8192];
-                                        let mut total_bytes = 0u64;
-                                        let mut cancelled = false;
-                                        loop {
-                                            // Check for ESC to cancel
-                                            match check_key_action() {
-                                                KeyAction::Cancel => {
-                                                    if let Some(ref pb) = pb {
+                        let (background, arg_count) = check_background!(parts);
+                        validate_args!(parts, arg_count, "Usage: put <local_file> [remote_file] [&]");
+
+                        let local_file = &parts[1];
+                        let remote_file = if arg_count > 2 { &parts[2] } else { local_file };
+
+                        if background {
+                            // Background transfer
+                            // Get file size
+                            let file_size = std::fs::metadata(local_file).ok().map(|m| m.len()).unwrap_or(0);
+
+                            let full_remote_path = resolve_path(&current_dir, remote_file);
+
+                            let task = transfer_manager.create_transfer(
+                                local_file.to_string(),
+                                full_remote_path.clone(),
+                                local_file.to_string(),
+                                TransferDirection::Upload,
+                                file_size,
+                            );
+
+                            let task_id = task.lock().unwrap().id;
+                            println!("{}", format!("Started background transfer #{} ({})", task_id, local_file).cyan());
+                            println!("  Use 'jobs' to monitor progress");
+
+                            background_sftp_upload(
+                                host_str.clone(),
+                                port,
+                                user_str.clone(),
+                                password_str.clone(),
+                                local_file.to_string(),
+                                full_remote_path,
+                                current_dir.clone(),
+                                task,
+                                Arc::clone(&transfer_manager),
+                            );
+                        } else {
+                            // Foreground transfer
+                            let full_remote_path = resolve_path(&current_dir, remote_file);
+
+                            match std::fs::File::open(local_file) {
+                                Ok(mut local) => {
+                                    // Get file size for progress bar
+                                    let file_size = local.metadata().ok().map(|m| m.len());
+                                    let pb = create_simple_progress_bar(local_file, file_size);
+                                    
+                                    match sftp.create(Path::new(&full_remote_path)) {
+                                        Ok(mut remote) => {
+                                            let mut buffer = [0u8; 8192];
+                                            let mut total_bytes = 0u64;
+                                            let mut cancelled = false;
+                                            loop {
+                                                // Check for ESC to cancel
+                                                match check_key_action() {
+                                                    KeyAction::Cancel => {
                                                         pb.finish_with_message(format!("Upload cancelled by user"));
+                                                        cancelled = true;
+                                                        break;
                                                     }
-                                                    cancelled = true;
-                                                    break;
+                                                    KeyAction::None => {}
                                                 }
-                                                KeyAction::None => {}
-                                            }
-                                            
-                                            match local.read(&mut buffer) {
-                                                Ok(0) => break,
-                                                Ok(n) => {
-                                                    match remote.write_all(&buffer[..n]) {
-                                                        Ok(_) => {
-                                                            total_bytes += n as u64;
-                                                            if let Some(ref pb) = pb {
+                                                
+                                                match local.read(&mut buffer) {
+                                                    Ok(0) => break,
+                                                    Ok(n) => {
+                                                        match remote.write_all(&buffer[..n]) {
+                                                            Ok(_) => {
+                                                                total_bytes += n as u64;
                                                                 pb.inc(n as u64);
                                                             }
-                                                        }
-                                                        Err(e) => {
-                                                            eprintln!("{}", format!("Error writing file: {}", e).red());
-                                                            break;
+                                                            Err(e) => {
+                                                                eprintln!("{}", format!("Error writing file: {}", e).red());
+                                                                break;
+                                                            }
                                                         }
                                                     }
-                                                }
-                                                Err(e) => {
-                                                    eprintln!("{}", format!("Error reading file: {}", e).red());
-                                                    break;
+                                                    Err(e) => {
+                                                        eprintln!("{}", format!("Error reading file: {}", e).red());
+                                                        break;
+                                                    }
                                                 }
                                             }
-                                        }
-                                        
-                                        if cancelled {
-                                            eprintln!("{}", "✗ Transfer cancelled by user".yellow());
-                                        } else {
-                                            if let Some(pb) = pb {
+                                            
+                                            if cancelled {
+                                                eprintln!("{}", "✗ Transfer cancelled by user".yellow());
+                                            } else {
                                                 pb.finish_with_message(format!("Uploaded {}", local_file));
+                                                println!("{}", format!("✓ Successfully uploaded {} ({} bytes) to {}",
+                                                    local_file, total_bytes, full_remote_path).green());
                                             }
-                                            println!("{}", format!("✓ Successfully uploaded {} ({} bytes) to {}",
-                                                local_file, total_bytes, remote_file).green());
                                         }
+                                        Err(e) => eprintln!("{}", format!("Error creating remote file: {}", e).red()),
                                     }
-                                    Err(e) => eprintln!("{}", format!("Error creating remote file: {}", e).red()),
                                 }
+                                Err(e) => eprintln!("{}", format!("Error opening local file: {}", e).red()),
                             }
-                            Err(e) => eprintln!("{}", format!("Error opening local file: {}", e).red()),
                         }
                     }
                     "delete" | "rm" => {
-                        if parts.len() < 2 {
-                            eprintln!("{}", "Usage: delete <file>".red());
-                            continue;
-                        }
+                        validate_args!(parts, 2, "Usage: delete <file>");
                         let target_path = resolve_path(&current_dir, &parts[1]);
                         match sftp.unlink(Path::new(&target_path)) {
                             Ok(_) => println!("{}", format!("Deleted {}", target_path).green()),
@@ -403,10 +429,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "rename" | "mv" => {
-                        if parts.len() < 3 {
-                            eprintln!("{}", "Usage: rename <old_name> <new_name>".red());
-                            continue;
-                        }
+                        validate_args!(parts, 3, "Usage: rename <old_name> <new_name>");
                         let old_path = resolve_path(&current_dir, &parts[1]);
                         let new_path = resolve_path(&current_dir, &parts[2]);
                         match sftp.rename(Path::new(&old_path), Path::new(&new_path), None) {
@@ -415,10 +438,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "stat" => {
-                        if parts.len() < 2 {
-                            eprintln!("{}", "Usage: stat <file>".red());
-                            continue;
-                        }
+                        validate_args!(parts, 2, "Usage: stat <file>");
                         let target_path = resolve_path(&current_dir, &parts[1]);
                         match sftp.stat(Path::new(&target_path)) {
                             Ok(stat) => {
