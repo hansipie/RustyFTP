@@ -5,8 +5,10 @@ use rustyline::hint::Hinter;
 use rustyline::validate::Validator;
 use rustyline::Helper;
 use std::sync::{Arc, Mutex};
+use std::io::{self, Write};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use std::time::Duration;
+use strsim::jaro_winkler;
 
 /// Parse command line respecting quoted strings
 pub fn parse_command_line(input: &str) -> Vec<String> {
@@ -182,6 +184,54 @@ pub fn get_history_path() -> std::path::PathBuf {
     path
 }
 
+/// Ask for user confirmation (y/n)
+pub fn confirm(prompt: &str) -> bool {
+    print!("{} ", format!("{} (y/n): ", prompt).yellow());
+    io::stdout().flush().unwrap();
+
+    let mut input = String::new();
+    if io::stdin().read_line(&mut input).is_ok() {
+        let answer = input.trim().to_lowercase();
+        answer == "y" || answer == "yes"
+    } else {
+        false
+    }
+}
+
+/// Find similar commands using fuzzy matching
+pub fn suggest_similar_command(input: &str, commands: &[&str]) -> Option<String> {
+    const THRESHOLD: f64 = 0.7; // Minimum similarity score (0.0 to 1.0)
+
+    let mut best_match: Option<(String, f64)> = None;
+
+    for &cmd in commands {
+        let similarity = jaro_winkler(input, cmd);
+
+        if similarity >= THRESHOLD {
+            if let Some((_, best_score)) = best_match {
+                if similarity > best_score {
+                    best_match = Some((cmd.to_string(), similarity));
+                }
+            } else {
+                best_match = Some((cmd.to_string(), similarity));
+            }
+        }
+    }
+
+    best_match.map(|(cmd, _)| cmd)
+}
+
+/// Print "unknown command" message with suggestions
+pub fn print_unknown_command(command: &str, available_commands: &[&str]) {
+    eprintln!("{}", format!("Unknown command: {}", command).red());
+
+    if let Some(suggestion) = suggest_similar_command(command, available_commands) {
+        eprintln!("{}", format!("Did you mean '{}'?", suggestion).yellow());
+    }
+
+    eprintln!("Type 'help' for available commands.");
+}
+
 /// Key actions detected during transfers
 #[derive(Debug, PartialEq)]
 pub enum KeyAction {
@@ -261,7 +311,7 @@ pub fn print_ftp_help() {
     println!("Available commands:");
     println!("{}", "  Remote commands:".bright_cyan());
     println!("  help                    - Show this help message");
-    println!("  ls [path]               - List files in current or specified directory");
+    println!("  ls [-l] [-S|-t] [path]  - List files (use -l for detailed view, -S to sort by size, -t by date)");
     println!("  pwd                     - Print working directory");
     println!("  cd <directory>          - Change directory");
     println!("  mkdir <directory>       - Create directory");
@@ -285,6 +335,9 @@ pub fn print_ftp_help() {
     println!("  lpwd                    - Print local working directory");
     println!("  lls [path]              - List local files");
     println!();
+    println!("{}", "  Connection management:".bright_cyan());
+    println!("  save-connection <name> [desc] - Save current connection for quick access");
+    println!();
     println!("{}", "  Other:".bright_cyan());
     println!("  quit                    - Disconnect and exit");
 }
@@ -294,7 +347,7 @@ pub fn print_sftp_help() {
     println!("Available commands:");
     println!("{}", "  Remote commands:".bright_cyan());
     println!("  help                    - Show this help message");
-    println!("  ls [path]               - List files in current or specified directory");
+    println!("  ls [-l] [-S|-t] [path]  - List files (use -l for detailed view, -S to sort by size, -t by date)");
     println!("  pwd                     - Print working directory");
     println!("  cd <directory>          - Change directory");
     println!("  mkdir <directory>       - Create directory");
@@ -318,6 +371,9 @@ pub fn print_sftp_help() {
     println!("  lcd <directory>         - Change local directory");
     println!("  lpwd                    - Print local working directory");
     println!("  lls [path]              - List local files");
+    println!();
+    println!("{}", "  Connection management:".bright_cyan());
+    println!("  save-connection <name> [desc] - Save current connection for quick access");
     println!();
     println!("{}", "  Other:".bright_cyan());
     println!("  quit                    - Disconnect and exit");

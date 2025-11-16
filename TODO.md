@@ -32,14 +32,14 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 **Implémenté :** Fonction `format_prompt()` avec truncation à 40 caractères, affichage du chemin courant dans les deux clients
 
-### 🎯 3. Formatage amélioré des listings
-- [ ] Parser correctement la sortie de `ls` (FTP)
-- [ ] Créer un tableau aligné (permissions, taille, date, nom)
-- [ ] Ajouter des icônes/symboles pour dossiers vs fichiers (`📁`, `📄`)
-- [ ] Implémenter tri par nom/taille/date
-- [ ] Option `ls -l` pour format détaillé vs simple
+### ✅ 3. Formatage amélioré des listings
+- [x] Parser correctement la sortie de `ls` (FTP)
+- [x] Créer un tableau aligné (permissions, taille, date, nom)
+- [x] Ajouter des icônes/symboles pour dossiers vs fichiers (`📁`, `📄`)
+- [x] Implémenter tri par nom/taille/date
+- [x] Option `ls -l` pour format détaillé vs simple
 
-**Crate suggérée :** `prettytable-rs` ou formatage manuel avec `format!`
+**Implémenté :** Module `listing.rs` avec parsing des sorties FTP LIST, formatage en tableau avec colonnes alignées, icônes pour fichiers/dossiers, tri par nom/taille/date. Support des options `-l` (détaillé), `-S` (tri par taille), `-t` (tri par date) pour FTP et SFTP.
 
 ---
 
@@ -110,15 +110,16 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 **Note :** Feature complexe, à implémenter en dernier
 
-### 🎯 10. Bookmarks / Connexions sauvegardées
-- [ ] Créer structure de config : `~/.rustyftp/connections.toml`
-- [ ] Format TOML pour sauvegarder host, port, user, protocol
-- [ ] Commande `save-connection <name>` dans le REPL
-- [ ] `rustyftp connect <name>` pour se connecter rapidement
-- [ ] Liste des connexions avec `rustyftp list-connections`
-- [ ] Ne PAS sauvegarder les passwords (prompt toujours)
+### ✅ 10. Bookmarks / Connexions sauvegardées
+- [x] Créer structure de config : `~/.rustyftp/connections.toml`
+- [x] Format TOML pour sauvegarder host, port, user, protocol
+- [x] Commande `save-connection <name>` dans le REPL
+- [x] `rustyftp connect <name>` pour se connecter rapidement
+- [x] Liste des connexions avec `rustyftp list-connections`
+- [x] Ne PAS sauvegarder les passwords (prompt toujours)
 
-**Crate suggérée :** `toml` ou `serde`
+**Crates utilisées :** `toml` 0.8, `serde` 1.0
+**Implémenté :** Module `bookmarks.rs` avec gestion complète des connexions sauvegardées. Commandes CLI: `connect <name>`, `list-connections`, `remove-connection <name>`. Commande REPL: `save-connection <name> [description]`. Support FTP, FTPS et SFTP. Configuration stockée dans `~/.rustyftp/connections.toml`.
 
 ### 💡 11. Logging
 - [ ] Ajouter flag CLI `--log-file <path>`
@@ -134,19 +135,22 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 ## 🎯 UX Details (style Claude Code)
 
-### 🎯 12. Messages contextuels et suggestions
-- [ ] Détection de typos dans les commandes
-- [ ] "Did you mean 'ls'?" pour `lss`, `lks`, etc.
-- [ ] Suggestions contextuelles (hints)
-- [ ] Utiliser algorithme de distance (Levenshtein)
+### ✅ 12. Messages contextuels et suggestions
+- [x] Détection de typos dans les commandes
+- [x] "Did you mean 'ls'?" pour `lss`, `lks`, etc.
+- [x] Suggestions contextuelles (hints)
+- [x] Utiliser algorithme de distance (Jaro-Winkler)
 
-**Crate suggérée :** `strsim` pour fuzzy matching
+**Crate utilisée :** `strsim` 0.11
+**Implémenté :** Fonction `suggest_similar_command()` utilisant l'algorithme Jaro-Winkler avec un seuil de similarité de 0.7. Suggestions automatiques pour les commandes inconnues dans FTP et SFTP.
 
-### 🎯 13. Confirmations pour actions dangereuses
-- [ ] Prompt de confirmation pour `delete`/`rm`
-- [ ] Prompt de confirmation pour `rmdir` (si non-vide)
-- [ ] Option `--force` ou `-f` pour bypasser
-- [ ] Message clair : "Delete 'file.txt'? (y/n)"
+### ✅ 13. Confirmations pour actions dangereuses
+- [x] Prompt de confirmation pour `delete`/`rm`
+- [x] Prompt de confirmation pour `rmdir`
+- [x] Option `-f` pour bypasser
+- [x] Message clair : "Delete 'file.txt'? (y/n)"
+
+**Implémenté :** Fonction `confirm()` dans `common.rs`. Confirmation requise pour `delete` et `rmdir` sauf si l'option `-f` est spécifiée. Support dans FTP et SFTP.
 
 ### 💡 14. Mode verbose
 - [ ] Flag CLI `--verbose` ou `-v`
@@ -154,11 +158,13 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 - [ ] Afficher les détails des opérations réseau
 - [ ] Afficher les commandes FTP/SFTP envoyées
 
-### 🎯 15. Aide contextuelle améliorée
-- [ ] `help <command>` pour aide spécifique
-- [ ] Exemples d'utilisation pour chaque commande
-- [ ] Aliases documentés
-- [ ] Format coloré et lisible
+### ✅ 15. Aide contextuelle améliorée
+- [x] `help <command>` pour aide spécifique
+- [x] Exemples d'utilisation pour chaque commande
+- [x] Aliases documentés
+- [x] Format coloré et lisible
+
+**Implémenté :** Module `help.rs` avec documentation détaillée pour chaque commande incluant synopsis, description, options, exemples et aliases. Fonctions `print_ftp_command_help()` et `print_sftp_command_help()`. Support de `help <command>` dans les deux clients.
 
 ---
 
@@ -221,15 +227,15 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 3. ✅ Commandes locales lcd/lpwd/lls (#8)
 4. ✅ Prompt amélioré (#2)
 
-### Phase 2 : Amélioration UX (Priorité moyenne) - 🚧 EN COURS
+### Phase 2 : Amélioration UX (Priorité moyenne) - ✅ COMPLÉTÉE
 5. ✅ Barres de progression (#6)
-6. 🎯 Formatage listings (#3)
-7. 🎯 Aide contextuelle (#15)
-8. 🎯 Confirmations (#13)
-9. 🎯 Messages contextuels (#12)
+6. ✅ Formatage listings (#3)
+7. ✅ Aide contextuelle (#15)
+8. ✅ Confirmations (#13)
+9. ✅ Messages contextuels (#12)
 
-### Phase 3 : Features productivité (Priorité moyenne)
-10. 🎯 Bookmarks (#10)
+### Phase 3 : Features productivité (Priorité moyenne) - 🚧 EN COURS
+10. ✅ Bookmarks (#10)
 11. 🎯 Commandes par lots mget/mput (#7)
 12. 💡 Logging (#11)
 13. 💡 Mode verbose (#14)
@@ -260,12 +266,12 @@ rustyline = "14.0"           # Historique + complétion (#4, #5) ✅
 dirs = "5.0"                 # Home directory pour historique ✅
 indicatif = "0.17"           # Progress bars (#6) ✅
 crossterm = "0.28"           # Détection touches clavier (#6) ✅
+chrono = "0.4"               # Dates pour listings (#3) ✅
+strsim = "0.11"              # Fuzzy matching (#12) ✅
 
-# À ajouter (Phase 2+)
-prettytable-rs = "0.10"      # Tables formatées (#3) [optionnel]
-strsim = "0.11"              # Fuzzy matching (#12)
-toml = "0.8"                 # Config bookmarks (#10)
-serde = { version = "1.0", features = ["derive"] } # Serialization (#10)
+# À ajouter (Phase 3+)
+serde = { version = "1.0", features = ["derive"] } # Serialization (#10) ✅
+toml = "0.8"                 # Config bookmarks (#10) ✅
 tracing = "0.1"              # Logging (#11) [optionnel]
 tracing-subscriber = "0.3"   # Logging (#11) [optionnel]
 ```
@@ -273,4 +279,4 @@ tracing-subscriber = "0.3"   # Logging (#11) [optionnel]
 ---
 
 **Dernière mise à jour :** 2025-11-16
-**Status global :** ✅ Phase 1 complétée - ✅ Phase 4 complétée (Parité FTP/SFTP) - 🚧 Phase 2 en cours (#6 complété) - ✅ Transfer resume (#16 complété)
+**Status global :** ✅ Phase 1 complétée - ✅ Phase 2 complétée (Amélioration UX) - ✅ Phase 4 complétée (Parité FTP/SFTP) - ✅ Transfer resume (#16 complété)

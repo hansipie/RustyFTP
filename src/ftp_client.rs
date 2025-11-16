@@ -10,8 +10,10 @@ use std::io::{Read, Write};
 use crate::common::{
     CommandCompleter, format_prompt, get_history_path, KeyAction, check_key_action,
     execute_lcd, execute_lpwd, execute_lls, print_ftp_help, print_jobs, print_job_details,
-    create_simple_progress_bar, parse_command_line,
+    create_simple_progress_bar, parse_command_line, confirm, print_unknown_command,
 };
+use crate::help::print_ftp_command_help;
+use crate::listing::{FileEntry, SortBy, print_simple, print_detailed, sort_entries};
 use crate::transfer_manager::{TransferManager, TransferDirection, format_bytes};
 use crate::ftp_transfer::{background_ftp_download, background_ftp_upload};
 use std::sync::Arc;
@@ -54,7 +56,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
         "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
         "get", "download", "put", "upload", "delete", "rm",
         "rename", "mv", "lcd", "lpwd", "lls", "jobs", "cancel", "clear-jobs",
-        "quit", "exit", "bye",
+        "save-connection", "quit", "exit", "bye",
     ].into_iter().map(String::from).collect();
 
     let remote_commands = vec!["cd", "get", "download", "delete", "rm", "rename", "mv", "rmdir", "ls", "list"];
@@ -93,43 +95,61 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
 
                 match command.as_str() {
                     "help" => {
-                        print_ftp_help();
+                        if parts.len() > 1 {
+                            // Show help for specific command
+                            print_ftp_command_help(&parts[1]);
+                        } else {
+                            // Show general help
+                            print_ftp_help();
+                        }
                     }
                     "ls" | "list" => {
-                        match ftp.list(parts.get(1).map(|s| s.as_str())) {
+                        // Parse options: -l (detailed), -S (sort by size), -t (sort by time)
+                        let mut detailed = false;
+                        let mut sort_by = SortBy::Name;
+                        let mut path_arg = None;
+
+                        for i in 1..parts.len() {
+                            let arg = &parts[i];
+                            if arg.starts_with('-') {
+                                for ch in arg.chars().skip(1) {
+                                    match ch {
+                                        'l' => detailed = true,
+                                        'S' => sort_by = SortBy::Size,
+                                        't' => sort_by = SortBy::Date,
+                                        _ => eprintln!("{}", format!("Unknown option: -{}", ch).yellow()),
+                                    }
+                                }
+                            } else {
+                                path_arg = Some(arg.as_str());
+                            }
+                        }
+
+                        match ftp.list(path_arg) {
                             Ok(files) => {
-                                // Extract filenames for completion cache
-                                let filenames: Vec<String> = files.iter()
-                                    .filter_map(|line| {
-                                        // Parse FTP LIST output (format varies, but filename is typically at the end)
-                                        // Common format: "drwxr-xr-x   2 user group  4096 Jan 1 12:00 filename"
-                                        // We need to find where the filename starts
-                                        let parts: Vec<&str> = line.split_whitespace().collect();
-                                        if parts.len() >= 9 {
-                                            // Standard Unix format has 8 fields before filename
-                                            // Join everything from field 8 onwards as the filename
-                                            Some(parts[8..].join(" "))
-                                        } else if parts.len() >= 4 {
-                                            // Fallback: assume last field is filename
-                                            parts.last().map(|s| s.to_string())
-                                        } else {
-                                            None
-                                        }
-                                    })
+                                // Parse file entries
+                                let mut entries: Vec<FileEntry> = files.iter()
+                                    .filter_map(|line| FileEntry::parse_ftp_line(line))
                                     .collect();
-                                
+
+                                // Extract filenames for completion cache
+                                let filenames: Vec<String> = entries.iter()
+                                    .map(|e| e.name.clone())
+                                    .collect();
+
                                 // Update completion cache
                                 if let Ok(mut remote) = remote_files_ref.lock() {
                                     *remote = filenames;
                                 }
-                                
-                                for file in files {
-                                    // Try to detect if it's a directory (starts with 'd' in Unix permissions)
-                                    if file.starts_with('d') {
-                                        println!("{}", file.blue());
-                                    } else {
-                                        println!("{}", file);
-                                    }
+
+                                // Sort entries
+                                sort_entries(&mut entries, sort_by);
+
+                                // Display
+                                if detailed {
+                                    print_detailed(&entries);
+                                } else {
+                                    print_simple(&entries);
                                 }
                             }
                             Err(e) => eprintln!("{}", format!("Error listing files: {}", e).red()),
@@ -177,10 +197,18 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         }
                     }
                     "rmdir" => {
-                        validate_args!(parts, 2, "Usage: rmdir <directory>");
-                        match ftp.rmdir(&parts[1]) {
-                            Ok(_) => println!("{}", format!("Removed directory {}", parts[1]).green()),
-                            Err(e) => eprintln!("{}", format!("Error removing directory: {}", e).red()),
+                        validate_args!(parts, 2, "Usage: rmdir <directory> [-f]");
+
+                        // Check for -f flag (force, no confirmation)
+                        let force = parts.get(2).map(|s| s.as_str()) == Some("-f");
+
+                        if force || confirm(&format!("Remove directory '{}'?", parts[1])) {
+                            match ftp.rmdir(&parts[1]) {
+                                Ok(_) => println!("{}", format!("Removed directory {}", parts[1]).green()),
+                                Err(e) => eprintln!("{}", format!("Error removing directory: {}", e).red()),
+                            }
+                        } else {
+                            println!("{}", "Remove cancelled.".yellow());
                         }
                     }
                     "get" | "download" => {
@@ -513,10 +541,18 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         }
                     }
                     "delete" | "rm" => {
-                        validate_args!(parts, 2, "Usage: delete <file>");
-                        match ftp.rm(&parts[1]) {
-                            Ok(_) => println!("{}", format!("Deleted {}", parts[1]).green()),
-                            Err(e) => eprintln!("{}", format!("Error deleting file: {}", e).red()),
+                        validate_args!(parts, 2, "Usage: delete <file> [-f]");
+
+                        // Check for -f flag (force, no confirmation)
+                        let force = parts.get(2).map(|s| s.as_str()) == Some("-f");
+
+                        if force || confirm(&format!("Delete '{}'?", parts[1])) {
+                            match ftp.rm(&parts[1]) {
+                                Ok(_) => println!("{}", format!("Deleted {}", parts[1]).green()),
+                                Err(e) => eprintln!("{}", format!("Error deleting file: {}", e).red()),
+                            }
+                        } else {
+                            println!("{}", "Delete cancelled.".yellow());
                         }
                     }
                     "rename" | "mv" => {
@@ -577,13 +613,71 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         let count = transfer_manager.clear_completed();
                         println!("{}", format!("Cleared {} completed transfers from history", count).green());
                     }
+                    "save-connection" => {
+                        use crate::bookmarks::{Connection, ConnectionsConfig, Protocol};
+                        use crate::common::confirm;
+
+                        if parts.len() < 2 {
+                            eprintln!("{}", "Usage: save-connection <name> [description]".red());
+                            continue;
+                        }
+
+                        let conn_name = &parts[1];
+                        let description = if parts.len() > 2 {
+                            Some(parts[2..].join(" "))
+                        } else {
+                            None
+                        };
+
+                        let mut config = match ConnectionsConfig::load() {
+                            Ok(c) => c,
+                            Err(e) => {
+                                eprintln!("{}", format!("Error loading connections config: {}", e).red());
+                                continue;
+                            }
+                        };
+
+                        // Check if connection already exists
+                        if config.get_connection(conn_name).is_some() {
+                            if !confirm(&format!("Connection '{}' already exists. Overwrite?", conn_name)) {
+                                println!("{}", "Save cancelled.".yellow());
+                                continue;
+                            }
+                        }
+
+                        let connection = Connection {
+                            protocol: if secure { Protocol::Ftps } else { Protocol::Ftp },
+                            host: host_str.clone(),
+                            port,
+                            user: user_str.clone(),
+                            description,
+                        };
+
+                        config.add_connection(conn_name.to_string(), connection);
+
+                        match config.save() {
+                            Ok(_) => {
+                                println!("{}", format!("✓ Connection '{}' saved successfully", conn_name).green());
+                                println!("  Connect using: {}", format!("rustyftp connect {}", conn_name).cyan());
+                            }
+                            Err(e) => {
+                                eprintln!("{}", format!("Error saving connection: {}", e).red());
+                            }
+                        }
+                    }
                     "quit" | "exit" | "bye" => {
                         println!("{}", "Disconnecting...".yellow());
                         let _ = ftp.quit();
                         break;
                     }
                     _ => {
-                        eprintln!("{}", format!("Unknown command: {}. Type 'help' for available commands.", command).red());
+                        const AVAILABLE_COMMANDS: &[&str] = &[
+                            "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
+                            "get", "download", "put", "upload", "delete", "rm",
+                            "rename", "mv", "lcd", "lpwd", "lls", "jobs", "cancel",
+                            "clear-jobs", "save-connection", "quit", "exit", "bye",
+                        ];
+                        print_unknown_command(command, AVAILABLE_COMMANDS);
                     }
                 }
             }

@@ -11,8 +11,10 @@ use std::io::{Read, Write};
 use crate::common::{
     CommandCompleter, format_prompt, get_history_path, KeyAction, check_key_action,
     execute_lcd, execute_lpwd, execute_lls, print_sftp_help, print_jobs, print_job_details,
-    parse_command_line, create_simple_progress_bar,
+    parse_command_line, create_simple_progress_bar, confirm, print_unknown_command,
 };
+use crate::help::print_sftp_command_help;
+use crate::listing::{FileEntry, SortBy, print_simple, print_detailed, sort_entries};
 use crate::transfer_manager::{TransferManager, TransferDirection, format_bytes};
 use crate::sftp_transfer::{background_sftp_download, background_sftp_upload};
 use std::sync::Arc;
@@ -67,7 +69,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
         "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
         "get", "download", "put", "upload", "delete", "rm",
         "rename", "mv", "stat", "lcd", "lpwd", "lls", "jobs", "cancel", "clear-jobs",
-        "quit", "exit", "bye",
+        "save-connection", "quit", "exit", "bye",
     ].into_iter().map(String::from).collect();
 
     let remote_commands = vec!["cd", "get", "download", "delete", "rm", "rename", "mv", "rmdir", "ls", "list", "stat"];
@@ -106,49 +108,103 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
 
                 match command.as_str() {
                     "help" => {
-                        print_sftp_help();
+                        if parts.len() > 1 {
+                            // Show help for specific command
+                            print_sftp_command_help(&parts[1]);
+                        } else {
+                            // Show general help
+                            print_sftp_help();
+                        }
                     }
                     "ls" | "list" => {
+                        // Parse options: -l (detailed), -S (sort by size), -t (sort by time)
+                        let mut detailed = false;
+                        let mut sort_by = SortBy::Name;
+                        let mut path_arg = None;
+
+                        for i in 1..parts.len() {
+                            let arg = &parts[i];
+                            if arg.starts_with('-') {
+                                for ch in arg.chars().skip(1) {
+                                    match ch {
+                                        'l' => detailed = true,
+                                        'S' => sort_by = SortBy::Size,
+                                        't' => sort_by = SortBy::Date,
+                                        _ => eprintln!("{}", format!("Unknown option: -{}", ch).yellow()),
+                                    }
+                                }
+                            } else {
+                                path_arg = Some(arg.as_str());
+                            }
+                        }
+
                         // Use current_dir if no path specified, or resolve relative paths
-                        let target_path = parts.get(1)
+                        let target_path = path_arg
                             .map(|p| resolve_path(&current_dir, p))
                             .unwrap_or_else(|| current_dir.clone());
 
                         match sftp.readdir(Path::new(&target_path)) {
                             Ok(files) => {
-                                // Extract filenames for completion cache
-                                let filenames: Vec<String> = files.iter()
-                                    .filter_map(|(path, _)| {
-                                        path.file_name()
+                                // Convert to FileEntry
+                                let mut entries: Vec<FileEntry> = files.iter()
+                                    .filter_map(|(path, stat)| {
+                                        let filename = path.file_name()
                                             .and_then(|n| n.to_str())
-                                            .map(|s| s.to_string())
+                                            .unwrap_or_else(|| path.to_str().unwrap_or("?"))
+                                            .to_string();
+
+                                        // Convert Unix timestamp to DateTime if available
+                                        let modified = stat.mtime.map(|mtime| {
+                                            chrono::DateTime::from_timestamp(mtime as i64, 0)
+                                                .unwrap_or_default()
+                                        });
+
+                                        // Convert permissions to string format
+                                        let permissions = stat.perm.map(|perm| {
+                                            format!("{}{}{}{}{}{}{}{}{}{}",
+                                                if stat.is_dir() { 'd' } else { '-' },
+                                                if perm & 0o400 != 0 { 'r' } else { '-' },
+                                                if perm & 0o200 != 0 { 'w' } else { '-' },
+                                                if perm & 0o100 != 0 { 'x' } else { '-' },
+                                                if perm & 0o040 != 0 { 'r' } else { '-' },
+                                                if perm & 0o020 != 0 { 'w' } else { '-' },
+                                                if perm & 0o010 != 0 { 'x' } else { '-' },
+                                                if perm & 0o004 != 0 { 'r' } else { '-' },
+                                                if perm & 0o002 != 0 { 'w' } else { '-' },
+                                                if perm & 0o001 != 0 { 'x' } else { '-' },
+                                            )
+                                        });
+
+                                        Some(FileEntry {
+                                            name: filename,
+                                            is_dir: stat.is_dir(),
+                                            size: stat.size.unwrap_or(0),
+                                            permissions,
+                                            modified,
+                                            owner: stat.uid.map(|u| u.to_string()),
+                                            group: stat.gid.map(|g| g.to_string()),
+                                        })
                                     })
                                     .collect();
-                                
+
+                                // Extract filenames for completion cache
+                                let filenames: Vec<String> = entries.iter()
+                                    .map(|e| e.name.clone())
+                                    .collect();
+
                                 // Update completion cache
                                 if let Ok(mut remote) = remote_files_ref.lock() {
                                     *remote = filenames;
                                 }
-                                
-                                for (path, stat) in files {
-                                    // Extract just the filename, not the full path
-                                    let filename = path.file_name()
-                                        .and_then(|n| n.to_str())
-                                        .unwrap_or_else(|| path.to_str().unwrap_or("?"));
 
-                                    if stat.is_dir() {
-                                        println!("{:8} {:>12} {}",
-                                            "DIR".blue(),
-                                            stat.size.unwrap_or(0).to_string().yellow(),
-                                            filename.blue()
-                                        );
-                                    } else {
-                                        println!("{:8} {:>12} {}",
-                                            "FILE",
-                                            stat.size.unwrap_or(0).to_string().yellow(),
-                                            filename
-                                        );
-                                    }
+                                // Sort entries
+                                sort_entries(&mut entries, sort_by);
+
+                                // Display
+                                if detailed {
+                                    print_detailed(&entries);
+                                } else {
+                                    print_simple(&entries);
                                 }
                             }
                             Err(e) => eprintln!("{}", format!("Error listing files: {}", e).red()),
@@ -206,11 +262,19 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "rmdir" => {
-                        validate_args!(parts, 2, "Usage: rmdir <directory>");
+                        validate_args!(parts, 2, "Usage: rmdir <directory> [-f]");
+
+                        // Check for -f flag (force, no confirmation)
+                        let force = parts.get(2).map(|s| s.as_str()) == Some("-f");
                         let target_path = resolve_path(&current_dir, &parts[1]);
-                        match sftp.rmdir(Path::new(&target_path)) {
-                            Ok(_) => println!("{}", format!("Removed directory {}", target_path).green()),
-                            Err(e) => eprintln!("{}", format!("Error removing directory: {}", e).red()),
+
+                        if force || confirm(&format!("Remove directory '{}'?", parts[1])) {
+                            match sftp.rmdir(Path::new(&target_path)) {
+                                Ok(_) => println!("{}", format!("Removed directory {}", target_path).green()),
+                                Err(e) => eprintln!("{}", format!("Error removing directory: {}", e).red()),
+                            }
+                        } else {
+                            println!("{}", "Remove cancelled.".yellow());
                         }
                     }
                     "get" | "download" => {
@@ -509,11 +573,19 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "delete" | "rm" => {
-                        validate_args!(parts, 2, "Usage: delete <file>");
+                        validate_args!(parts, 2, "Usage: delete <file> [-f]");
+
+                        // Check for -f flag (force, no confirmation)
+                        let force = parts.get(2).map(|s| s.as_str()) == Some("-f");
                         let target_path = resolve_path(&current_dir, &parts[1]);
-                        match sftp.unlink(Path::new(&target_path)) {
-                            Ok(_) => println!("{}", format!("Deleted {}", target_path).green()),
-                            Err(e) => eprintln!("{}", format!("Error deleting file: {}", e).red()),
+
+                        if force || confirm(&format!("Delete '{}'?", parts[1])) {
+                            match sftp.unlink(Path::new(&target_path)) {
+                                Ok(_) => println!("{}", format!("Deleted {}", target_path).green()),
+                                Err(e) => eprintln!("{}", format!("Error deleting file: {}", e).red()),
+                            }
+                        } else {
+                            println!("{}", "Delete cancelled.".yellow());
                         }
                     }
                     "rename" | "mv" => {
@@ -597,12 +669,70 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         let count = transfer_manager.clear_completed();
                         println!("{}", format!("Cleared {} completed transfers from history", count).green());
                     }
+                    "save-connection" => {
+                        use crate::bookmarks::{Connection, ConnectionsConfig, Protocol};
+                        use crate::common::confirm;
+
+                        if parts.len() < 2 {
+                            eprintln!("{}", "Usage: save-connection <name> [description]".red());
+                            continue;
+                        }
+
+                        let conn_name = &parts[1];
+                        let description = if parts.len() > 2 {
+                            Some(parts[2..].join(" "))
+                        } else {
+                            None
+                        };
+
+                        let mut config = match ConnectionsConfig::load() {
+                            Ok(c) => c,
+                            Err(e) => {
+                                eprintln!("{}", format!("Error loading connections config: {}", e).red());
+                                continue;
+                            }
+                        };
+
+                        // Check if connection already exists
+                        if config.get_connection(conn_name).is_some() {
+                            if !confirm(&format!("Connection '{}' already exists. Overwrite?", conn_name)) {
+                                println!("{}", "Save cancelled.".yellow());
+                                continue;
+                            }
+                        }
+
+                        let connection = Connection {
+                            protocol: Protocol::Sftp,
+                            host: host_str.clone(),
+                            port,
+                            user: user_str.clone(),
+                            description,
+                        };
+
+                        config.add_connection(conn_name.to_string(), connection);
+
+                        match config.save() {
+                            Ok(_) => {
+                                println!("{}", format!("✓ Connection '{}' saved successfully", conn_name).green());
+                                println!("  Connect using: {}", format!("rustyftp connect {}", conn_name).cyan());
+                            }
+                            Err(e) => {
+                                eprintln!("{}", format!("Error saving connection: {}", e).red());
+                            }
+                        }
+                    }
                     "quit" | "exit" | "bye" => {
                         println!("{}", "Disconnecting...".yellow());
                         break;
                     }
                     _ => {
-                        eprintln!("{}", format!("Unknown command: {}. Type 'help' for available commands.", command).red());
+                        const AVAILABLE_COMMANDS: &[&str] = &[
+                            "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
+                            "get", "download", "put", "upload", "delete", "rm",
+                            "rename", "mv", "stat", "lcd", "lpwd", "lls", "jobs",
+                            "cancel", "clear-jobs", "save-connection", "quit", "exit", "bye",
+                        ];
+                        print_unknown_command(command, AVAILABLE_COMMANDS);
                     }
                 }
             }
