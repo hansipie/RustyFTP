@@ -12,7 +12,7 @@ use crate::common::{
     execute_lcd, execute_lpwd, execute_lls, print_ftp_help, print_jobs, print_job_details,
     create_simple_progress_bar, parse_command_line,
 };
-use crate::transfer_manager::{TransferManager, TransferDirection};
+use crate::transfer_manager::{TransferManager, TransferDirection, format_bytes};
 use crate::ftp_transfer::{background_ftp_download, background_ftp_upload};
 use std::sync::Arc;
 
@@ -22,6 +22,11 @@ fn reconnect_ftp(host: &str, port: u16, user: &str, password: &str, _secure: boo
         .context("Failed to reconnect to FTP server")?;
     ftp.login(user, password)
         .context("Failed to login after reconnect")?;
+    
+    // Set binary mode for all transfers (required for resume and binary files)
+    ftp.transfer_type(suppaftp::types::FileType::Binary)
+        .context("Failed to set binary transfer mode")?;
+    
     Ok(ftp)
 }
 
@@ -218,6 +223,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             let file_size = ftp.size(remote_file).ok();
                             let pb = create_simple_progress_bar(remote_file, file_size.map(|s| s as u64));
 
+                            let mut bytes_transferred = 0u64;
                             let transfer_result = ftp.retr(remote_file, |stream| {
                                 let mut file = std::fs::File::create(local_file)
                                     .map_err(FtpError::ConnectionError)?;
@@ -225,12 +231,18 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                 let mut buffer = [0u8; 8192];
 
                                 loop {
-                                    // Check for ESC to cancel
+                                    // Check for ESC to cancel or Ctrl+B to background
                                     match check_key_action() {
                                         KeyAction::Cancel => {
                                             pb.finish_with_message(format!("Download cancelled by user"));
                                             return Err(FtpError::ConnectionError(
                                                 std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled by user")
+                                            ));
+                                        }
+                                        KeyAction::Background => {
+                                            pb.finish_with_message(format!("Moving to background..."));
+                                            return Err(FtpError::ConnectionError(
+                                                std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer moved to background")
                                             ));
                                         }
                                         KeyAction::None => {}
@@ -241,6 +253,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                         Ok(n) => {
                                             file.write_all(&buffer[..n])
                                                 .map_err(FtpError::ConnectionError)?;
+                                            bytes_transferred += n as u64;
                                             pb.inc(n as u64);
                                         }
                                         Err(e) => return Err(FtpError::ConnectionError(e)),
@@ -255,7 +268,53 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                 Ok(_) => println!("{}", format!("✓ Successfully downloaded {} to {}", remote_file, local_file).green()),
                                 Err(e) => {
                                     let err_msg = format!("{}", e);
-                                    if err_msg.contains("cancelled by user") {
+                                    if err_msg.contains("moved to background") {
+                                        // Get partial file size for resume
+                                        let resume_from = std::fs::metadata(local_file)
+                                            .ok()
+                                            .map(|m| m.len())
+                                            .unwrap_or(0);
+                                        
+                                        // Create background transfer task with resume
+                                        let task = transfer_manager.create_transfer_with_resume(
+                                            remote_file.to_string(),
+                                            remote_file.to_string(),
+                                            local_file.to_string(),
+                                            TransferDirection::Download,
+                                            file_size.map(|s| s as u64).unwrap_or(0),
+                                            resume_from,
+                                        );
+
+                                        let task_id = task.lock().unwrap().id;
+                                        println!("{}", format!("✓ Moved to background transfer #{} ({}, resuming from {})", 
+                                            task_id, remote_file, format_bytes(resume_from)).cyan());
+                                        println!("  Use 'jobs' to monitor progress");
+
+                                        background_ftp_download(
+                                            host_str.clone(),
+                                            port,
+                                            user_str.clone(),
+                                            password_str.clone(),
+                                            remote_file.to_string(),
+                                            local_file.to_string(),
+                                            current_dir.clone(),
+                                            task,
+                                            Arc::clone(&transfer_manager),
+                                        );
+
+                                        // Reconnect to restore clean connection state
+                                        match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
+                                            Ok(new_ftp) => {
+                                                ftp = new_ftp;
+                                                if ftp.cwd(&current_dir).is_ok() {
+                                                    // Directory restored
+                                                } else {
+                                                    current_dir = ftp.pwd().unwrap_or_else(|_| "/".to_string());
+                                                }
+                                            }
+                                            Err(e) => eprintln!("{}", format!("✗ Failed to reconnect: {}", e).red()),
+                                        }
+                                    } else if err_msg.contains("cancelled by user") {
                                         eprintln!("{}", "✗ Transfer cancelled by user".yellow());
                                         // Reconnect to restore clean connection state
                                         eprintln!("{}", "Reconnecting to server...".cyan());
@@ -343,13 +402,20 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
 
                                     impl Read for ProgressReader {
                                         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                                            // Check for ESC to cancel
+                                            // Check for ESC to cancel or Ctrl+B to background
                                             match check_key_action() {
                                                 KeyAction::Cancel => {
                                                     self.pb.finish_with_message(format!("Upload cancelled by user"));
                                                     return Err(std::io::Error::new(
                                                         std::io::ErrorKind::Interrupted,
                                                         "Transfer cancelled by user"
+                                                    ));
+                                                }
+                                                KeyAction::Background => {
+                                                    self.pb.finish_with_message(format!("Moving to background..."));
+                                                    return Err(std::io::Error::new(
+                                                        std::io::ErrorKind::Interrupted,
+                                                        "Transfer moved to background"
                                                     ));
                                                 }
                                                 KeyAction::None => {}
@@ -375,7 +441,51 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                         }
                                         Err(e) => {
                                             let err_msg = format!("{}", e);
-                                            if err_msg.contains("cancelled by user") {
+                                            if err_msg.contains("moved to background") {
+                                                // Get file size and check if remote file exists for resume
+                                                let file_size = std::fs::metadata(local_file).ok().map(|m| m.len()).unwrap_or(0);
+                                                let resume_from = ftp.size(remote_file).ok().unwrap_or(0) as u64;
+                                                
+                                                // Create background transfer task with resume
+                                                let task = transfer_manager.create_transfer_with_resume(
+                                                    local_file.to_string(),
+                                                    remote_file.to_string(),
+                                                    local_file.to_string(),
+                                                    TransferDirection::Upload,
+                                                    file_size,
+                                                    resume_from,
+                                                );
+
+                                                let task_id = task.lock().unwrap().id;
+                                                println!("{}", format!("✓ Moved to background transfer #{} ({}, resuming from {})", 
+                                                    task_id, local_file, format_bytes(resume_from)).cyan());
+                                                println!("  Use 'jobs' to monitor progress");
+
+                                                background_ftp_upload(
+                                                    host_str.clone(),
+                                                    port,
+                                                    user_str.clone(),
+                                                    password_str.clone(),
+                                                    local_file.to_string(),
+                                                    remote_file.to_string(),
+                                                    current_dir.clone(),
+                                                    task,
+                                                    Arc::clone(&transfer_manager),
+                                                );
+
+                                                // Reconnect to restore clean connection state
+                                                match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
+                                                    Ok(new_ftp) => {
+                                                        ftp = new_ftp;
+                                                        if ftp.cwd(&current_dir).is_ok() {
+                                                            // Directory restored
+                                                        } else {
+                                                            current_dir = ftp.pwd().unwrap_or_else(|_| "/".to_string());
+                                                        }
+                                                    }
+                                                    Err(e) => eprintln!("{}", format!("✗ Failed to reconnect: {}", e).red()),
+                                                }
+                                            } else if err_msg.contains("cancelled by user") {
                                                 eprintln!("{}", "✗ Transfer cancelled by user".yellow());
                                                 // Reconnect to restore clean connection state
                                                 eprintln!("{}", "Reconnecting to server...".cyan());

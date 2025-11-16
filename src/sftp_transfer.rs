@@ -67,6 +67,9 @@ fn perform_sftp_download(
     remote_dir: &str,
     task: &Arc<Mutex<TransferTask>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Get resume offset
+    let resume_offset = task.lock().unwrap().resume_from;
+    
     // Connect to SSH server
     let tcp = TcpStream::connect(format!("{}:{}", host, port))?;
     let mut sess = Session::new()?;
@@ -97,12 +100,23 @@ fn perform_sftp_download(
         }
     }
 
-    // Create local file
-    let mut local = std::fs::File::create(local_file)?;
+    // Open/create local file
+    let mut local = if resume_offset > 0 {
+        // Resume mode: open in append mode and seek remote file
+        use std::io::Seek;
+        remote.seek(std::io::SeekFrom::Start(resume_offset))?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .append(true)
+            .open(local_file)?
+    } else {
+        // New transfer: create file
+        std::fs::File::create(local_file)?
+    };
 
     // Perform download
     let mut buffer = [0u8; 8192];
-    let mut total_bytes = 0u64;
+    let mut total_bytes = resume_offset;
 
     loop {
         // Check for cancellation
@@ -185,6 +199,9 @@ fn perform_sftp_upload(
     remote_dir: &str,
     task: &Arc<Mutex<TransferTask>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Get resume offset
+    let resume_offset = task.lock().unwrap().resume_from;
+    
     // Connect to SSH server
     let tcp = TcpStream::connect(format!("{}:{}", host, port))?;
     let mut sess = Session::new()?;
@@ -211,12 +228,24 @@ fn perform_sftp_upload(
         format!("{}/{}", remote_dir.trim_end_matches('/'), remote_file)
     };
 
-    // Create remote file
-    let mut remote = sftp.create(Path::new(&full_remote_path))?;
+    // Open or create remote file
+    let mut remote = if resume_offset > 0 {
+        // Resume mode: open existing file in append mode and seek local file
+        use std::io::Seek;
+        local.seek(std::io::SeekFrom::Start(resume_offset))?;
+        
+        // Open remote file and seek to resume position
+        let mut f = sftp.open(Path::new(&full_remote_path))?;
+        f.seek(std::io::SeekFrom::Start(resume_offset))?;
+        f
+    } else {
+        // New transfer: create file
+        sftp.create(Path::new(&full_remote_path))?
+    };
 
     // Perform upload
     let mut buffer = [0u8; 8192];
-    let mut total_bytes = 0u64;
+    let mut total_bytes = resume_offset;
 
     loop {
         // Check for cancellation

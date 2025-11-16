@@ -105,6 +105,7 @@ pub struct TransferTask {
     pub started_at: SystemTime,
     pub completed_at: Option<SystemTime>,
     pub error_message: Option<String>,
+    pub resume_from: u64,
 }
 
 impl TransferTask {
@@ -128,7 +129,26 @@ impl TransferTask {
             started_at: SystemTime::now(),
             completed_at: None,
             error_message: None,
+            resume_from: 0,
         }
+    }
+
+    pub fn with_resume(
+        id: TransferId,
+        file_name: String,
+        remote_path: String,
+        local_path: String,
+        direction: TransferDirection,
+        total_bytes: u64,
+        resume_from: u64,
+    ) -> Self {
+        let mut task = Self::new(id, file_name, remote_path, local_path, direction, total_bytes);
+        task.resume_from = resume_from;
+        // Initialize progress with resume offset
+        if let Ok(mut progress) = task.progress.lock() {
+            progress.bytes_transferred = resume_from;
+        }
+        task
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -214,6 +234,30 @@ impl TransferManager {
             local_path,
             direction,
             total_bytes,
+        )));
+
+        self.active_transfers.lock().unwrap().insert(id, Arc::clone(&task));
+        task
+    }
+
+    pub fn create_transfer_with_resume(
+        &self,
+        file_name: String,
+        remote_path: String,
+        local_path: String,
+        direction: TransferDirection,
+        total_bytes: u64,
+        resume_from: u64,
+    ) -> Arc<Mutex<TransferTask>> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let task = Arc::new(Mutex::new(TransferTask::with_resume(
+            id,
+            file_name,
+            remote_path,
+            local_path,
+            direction,
+            total_bytes,
+            resume_from,
         )));
 
         self.active_transfers.lock().unwrap().insert(id, Arc::clone(&task));

@@ -13,7 +13,7 @@ use crate::common::{
     execute_lcd, execute_lpwd, execute_lls, print_sftp_help, print_jobs, print_job_details,
     parse_command_line, create_simple_progress_bar,
 };
-use crate::transfer_manager::{TransferManager, TransferDirection};
+use crate::transfer_manager::{TransferManager, TransferDirection, format_bytes};
 use crate::sftp_transfer::{background_sftp_download, background_sftp_upload};
 use std::sync::Arc;
 
@@ -271,12 +271,18 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                             let mut buffer = [0u8; 8192];
                                             let mut total_bytes = 0u64;
                                             let mut cancelled = false;
+                                            let mut backgrounded = false;
                                             loop {
-                                                // Check for ESC to cancel
+                                                // Check for ESC to cancel or Ctrl+B to background
                                                 match check_key_action() {
                                                     KeyAction::Cancel => {
                                                         pb.finish_with_message(format!("Download cancelled by user"));
                                                         cancelled = true;
+                                                        break;
+                                                    }
+                                                    KeyAction::Background => {
+                                                        pb.finish_with_message(format!("Moving to background..."));
+                                                        backgrounded = true;
                                                         break;
                                                     }
                                                     KeyAction::None => {}
@@ -303,7 +309,47 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                                 }
                                             }
                                             
-                                            if cancelled {
+                                            if backgrounded {
+                                                // Get partial file size for resume
+                                                drop(local);
+                                                let resume_from = std::fs::metadata(local_file)
+                                                    .ok()
+                                                    .map(|m| m.len())
+                                                    .unwrap_or(0);
+                                                
+                                                // Create background transfer task with resume
+                                                let full_remote_path = resolve_path(&current_dir, remote_file);
+                                                let file_size_bg = sftp.stat(Path::new(&full_remote_path))
+                                                    .ok()
+                                                    .and_then(|s| s.size)
+                                                    .unwrap_or(0);
+
+                                                let task = transfer_manager.create_transfer_with_resume(
+                                                    remote_file.to_string(),
+                                                    full_remote_path.clone(),
+                                                    local_file.to_string(),
+                                                    TransferDirection::Download,
+                                                    file_size_bg,
+                                                    resume_from,
+                                                );
+
+                                                let task_id = task.lock().unwrap().id;
+                                                println!("{}", format!("✓ Moved to background transfer #{} ({}, resuming from {})", 
+                                                    task_id, remote_file, format_bytes(resume_from)).cyan());
+                                                println!("  Use 'jobs' to monitor progress");
+
+                                                background_sftp_download(
+                                                    host_str.clone(),
+                                                    port,
+                                                    user_str.clone(),
+                                                    password_str.clone(),
+                                                    full_remote_path,
+                                                    local_file.to_string(),
+                                                    current_dir.clone(),
+                                                    task,
+                                                    Arc::clone(&transfer_manager),
+                                                );
+                                            } else if cancelled {
                                                 eprintln!("{}", "✗ Transfer cancelled by user".yellow());
                                             } else {
                                                 pb.finish_with_message(format!("Downloaded {}", remote_file));
@@ -373,12 +419,18 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                             let mut buffer = [0u8; 8192];
                                             let mut total_bytes = 0u64;
                                             let mut cancelled = false;
+                                            let mut backgrounded = false;
                                             loop {
-                                                // Check for ESC to cancel
+                                                // Check for ESC to cancel or Ctrl+B to background
                                                 match check_key_action() {
                                                     KeyAction::Cancel => {
                                                         pb.finish_with_message(format!("Upload cancelled by user"));
                                                         cancelled = true;
+                                                        break;
+                                                    }
+                                                    KeyAction::Background => {
+                                                        pb.finish_with_message(format!("Moving to background..."));
+                                                        backgrounded = true;
                                                         break;
                                                     }
                                                     KeyAction::None => {}
@@ -405,7 +457,43 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                                                 }
                                             }
                                             
-                                            if cancelled {
+                                            if backgrounded {
+                                                // Get partial remote file size for resume
+                                                drop(remote);
+                                                let resume_from = sftp.stat(Path::new(&full_remote_path))
+                                                    .ok()
+                                                    .and_then(|s| s.size)
+                                                    .unwrap_or(0);
+                                                
+                                                // Create background transfer task with resume
+                                                let file_size_bg = std::fs::metadata(local_file).ok().map(|m| m.len()).unwrap_or(0);
+
+                                                let task = transfer_manager.create_transfer_with_resume(
+                                                    local_file.to_string(),
+                                                    full_remote_path.clone(),
+                                                    local_file.to_string(),
+                                                    TransferDirection::Upload,
+                                                    file_size_bg,
+                                                    resume_from,
+                                                );
+
+                                                let task_id = task.lock().unwrap().id;
+                                                println!("{}", format!("✓ Moved to background transfer #{} ({}, resuming from {})", 
+                                                    task_id, local_file, format_bytes(resume_from)).cyan());
+                                                println!("  Use 'jobs' to monitor progress");
+
+                                                background_sftp_upload(
+                                                    host_str.clone(),
+                                                    port,
+                                                    user_str.clone(),
+                                                    password_str.clone(),
+                                                    local_file.to_string(),
+                                                    full_remote_path,
+                                                    current_dir.clone(),
+                                                    task,
+                                                    Arc::clone(&transfer_manager),
+                                                );
+                                            } else if cancelled {
                                                 eprintln!("{}", "✗ Transfer cancelled by user".yellow());
                                             } else {
                                                 pb.finish_with_message(format!("Uploaded {}", local_file));

@@ -65,9 +65,15 @@ fn perform_ftp_download(
     remote_dir: &str,
     task: &Arc<Mutex<TransferTask>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Get resume offset
+    let resume_offset = task.lock().unwrap().resume_from;
+    
     // Connect to FTP server
     let mut ftp = FtpStream::connect(format!("{}:{}", host, port))?;
     ftp.login(user, password)?;
+
+    // Set binary mode for all transfers (required for resume and binary files)
+    ftp.transfer_type(suppaftp::types::FileType::Binary)?;
 
     // Change to the remote directory
     ftp.cwd(remote_dir)?;
@@ -82,14 +88,30 @@ fn perform_ftp_download(
         }
     }
 
+    // Open/create local file for writing
+    let mut file = if resume_offset > 0 {
+        // Resume mode: open in append mode
+        std::fs::OpenOptions::new()
+            .write(true)
+            .append(true)
+            .open(local_file)
+            .map_err(|e| FtpError::ConnectionError(e))?
+    } else {
+        // New transfer: create file
+        std::fs::File::create(local_file)
+            .map_err(|e| FtpError::ConnectionError(e))?
+    };
+
+    // Set REST position if resuming
+    if resume_offset > 0 {
+        ftp.resume_transfer(resume_offset as usize)?;
+    }
+
     // Perform download (no progress bar for background transfers)
     let task_clone = Arc::clone(task);
     let result = ftp.retr(remote_file, |stream| {
-        let mut file = std::fs::File::create(local_file)
-            .map_err(FtpError::ConnectionError)?;
-
         let mut buffer = [0u8; 8192];
-        let mut total_bytes = 0u64;
+        let mut total_bytes = resume_offset;
 
         loop {
             // Check for cancellation (no ESC check for background transfers)
@@ -178,20 +200,33 @@ fn perform_ftp_upload(
     remote_dir: &str,
     task: &Arc<Mutex<TransferTask>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Get resume offset
+    let resume_offset = task.lock().unwrap().resume_from;
+    
     // Connect to FTP server
     let mut ftp = FtpStream::connect(format!("{}:{}", host, port))?;
     ftp.login(user, password)?;
+
+    // Set binary mode for all transfers (required for resume and binary files)
+    ftp.transfer_type(suppaftp::types::FileType::Binary)?;
 
     // Change to the remote directory
     ftp.cwd(remote_dir)?;
 
     // Open local file
-    let file = std::fs::File::open(local_file)?;
+    let mut file = std::fs::File::open(local_file)?;
     let file_size = file.metadata()?.len();
 
     // Update total bytes in progress
     if let Ok(mut progress) = task.lock().unwrap().progress.lock() {
         progress.total_bytes = file_size;
+    }
+
+    // Seek to resume position if needed
+    if resume_offset > 0 {
+        use std::io::Seek;
+        file.seek(std::io::SeekFrom::Start(resume_offset))?;
+        ftp.resume_transfer(resume_offset as usize)?;
     }
 
     // Create a wrapper that updates progress and checks for cancellation (no progress bar for background)
@@ -224,7 +259,7 @@ fn perform_ftp_upload(
     let mut reader = ProgressReader {
         inner: file,
         task: Arc::clone(task),
-        total_bytes: 0,
+        total_bytes: resume_offset,
     };
 
     let result = ftp.put_file(remote_file, &mut reader);

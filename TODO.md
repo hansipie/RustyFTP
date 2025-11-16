@@ -71,11 +71,11 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 - [x] Implémenter pour `get`/`put` en FTP
 - [x] Implémenter pour `get`/`put` en SFTP
 - [x] Permettre l'interruption des transferts avec la touche Échap
-- [x] Support de Ctrl+B pour annuler également un transfert
+- [x] Support de Ctrl+B pour mettre un transfert en arrière-plan
 - [x] Ajout de la commande `jobs` (historique des transferts - en développement)
 
 **Crate utilisée :** `indicatif` 0.17 + `crossterm` 0.28
-**Implémenté :** Barres de progression avec pourcentage, taille des bytes transférés, ETA et vitesse pour tous les transferts FTP et SFTP. Utilise un buffer de 8192 bytes pour des mises à jour fluides. Appuyez sur **Échap** ou **Ctrl+B** pour annuler un transfert en cours. La commande `jobs` affiche un message de développement (l'historique complet sera ajouté plus tard).
+**Implémenté :** Barres de progression avec pourcentage, taille des bytes transférés, ETA et vitesse pour tous les transferts FTP et SFTP. Utilise un buffer de 8192 bytes pour des mises à jour fluides. Appuyez sur **Échap** pour annuler un transfert en cours, ou **Ctrl+B** pour le mettre en arrière-plan et continuer à utiliser l'interface pendant le transfert. Le transfert en arrière-plan reprend automatiquement depuis la position actuelle (feature resume #16). La commande `jobs` affiche un message de développement (l'historique complet sera ajouté plus tard).
 
 ### 🎯 7. Commandes par lots (mget, mput)
 - [ ] Implémenter `mget <pattern>` pour télécharger plusieurs fichiers
@@ -164,13 +164,15 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 ## 🚀 Features Avancées
 
-### 💡 16. Transfer resume (reprise de transferts)
-- [ ] Détection de fichier partiellement téléchargé
-- [ ] Support de FTP REST command
-- [ ] Option `get --resume <file>`
-- [ ] Sauvegarder métadonnées de transfert en cours
+### ✅ 16. Transfer resume (reprise de transferts)
+- [x] Détection de fichier partiellement téléchargé
+- [x] Support de FTP REST command
+- [x] Reprise automatique lors du passage en arrière-plan avec Ctrl+B
+- [x] Gestion de la position de reprise pour downloads et uploads
+- [x] Support pour FTP et SFTP
+- [x] Mode binaire activé par défaut pour tous les transferts FTP
 
-**Note :** Complexe, nécessite support serveur
+**Implémenté :** Lorsqu'un transfert est mis en arrière-plan avec Ctrl+B, il reprend automatiquement à partir de la position actuelle au lieu de recommencer depuis le début. Utilise la commande REST pour FTP et seek() pour SFTP. Les fichiers partiels sont conservés et le transfert continue depuis le dernier byte transféré. Tous les transferts FTP utilisent le mode binaire pour assurer la compatibilité avec la reprise et les fichiers binaires (vidéos, images, archives, etc.).
 
 ### 💡 17. Parallel transfers
 - [ ] Télécharger plusieurs fichiers en parallèle
@@ -271,4 +273,4 @@ tracing-subscriber = "0.3"   # Logging (#11) [optionnel]
 ---
 
 **Dernière mise à jour :** 2025-11-16
-**Status global :** ✅ Phase 1 complétée - ✅ Phase 4 complétée (Parité FTP/SFTP) - 🚧 Phase 2 en cours (#6 complété)
+**Status global :** ✅ Phase 1 complétée - ✅ Phase 4 complétée (Parité FTP/SFTP) - 🚧 Phase 2 en cours (#6 complété) - ✅ Transfer resume (#16 complété)

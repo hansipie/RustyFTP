@@ -16,9 +16,13 @@ A modern, feature-rich FTP/SFTP command-line client written in Rust with an inte
 - **Colorized output** for better readability
 - **Progress bars** with transfer speed and ETA
 - **Interactive cancellation** (ESC key during transfers)
+- **Background transfers** (Ctrl+B to background ongoing transfers)
+- **Automatic resume** for interrupted transfers
 
 ### File Operations
 - Upload and download files with progress tracking
+- Background transfers with Ctrl+B during active transfers
+- Automatic resume of interrupted transfers from last position
 - Directory navigation and management
 - File and directory operations (rename, delete, create)
 - Local file system commands (lcd, lpwd, lls)
@@ -116,6 +120,54 @@ Once connected, you have access to these commands:
 | Command | Description | Example |
 |---------|-------------|---------|
 | `stat <file>` | Display file statistics | `stat file.txt` |
+
+## Advanced Features
+
+### Background Transfers with Resume
+
+RustyFTP supports moving active transfers to the background while continuing to use the interface. When you press **Ctrl+B** during a transfer, it automatically:
+
+1. **Moves to background** - The transfer continues in a separate thread
+2. **Resumes from current position** - No need to restart from the beginning
+3. **Frees the interface** - You can continue browsing and managing files
+4. **Tracks progress** - Use `jobs` to monitor all transfers
+
+**Example workflow:**
+
+```
+ftp> get large_file.iso
+[========>           ] 42% 5.2 MB/s ETA: 45s
+# Press Ctrl+B here to background the transfer
+✓ Moved to background transfer #1 (large_file.iso, resuming from 512.5 MB)
+  Use 'jobs' to monitor progress
+
+ftp> ls
+# Continue working while the transfer completes in background
+drwxr-xr-x   5 user  group     4096 Jan 15 10:30 documents
+
+ftp> jobs
+ID  Status      Type      Remote File         Size        Progress
+1   Running     Download  large_file.iso      1.2 GB      67% (812 MB)
+
+# Transfer completes in background
+✓ Transfer #1 completed: large_file.iso
+```
+
+### Keyboard Shortcuts During Transfers
+
+| Key | Action |
+|-----|--------|
+| **ESC** | Cancel transfer and reconnect |
+| **Ctrl+B** | Move transfer to background (with auto-resume) |
+
+### Background Transfer Features
+
+- **Automatic Resume** - Transfers continue from the exact byte they were interrupted
+- **FTP REST Command** - Uses FTP's REST command for efficient resume
+- **Binary Mode** - All FTP transfers use binary mode (required for resume and binary files)
+- **SFTP Seek** - Uses file seeking for SFTP resume capability
+- **No Data Loss** - Partial files are preserved and completed
+- **Multiple Transfers** - Run multiple background transfers simultaneously
 
 ### Interactive Session Example
 

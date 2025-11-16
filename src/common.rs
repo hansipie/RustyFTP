@@ -5,7 +5,7 @@ use rustyline::hint::Hinter;
 use rustyline::validate::Validator;
 use rustyline::Helper;
 use std::sync::{Arc, Mutex};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use std::time::Duration;
 
 /// Parse command line respecting quoted strings
@@ -187,9 +187,10 @@ pub fn get_history_path() -> std::path::PathBuf {
 pub enum KeyAction {
     None,
     Cancel,      // ESC key
+    Background,  // Ctrl+B - move transfer to background
 }
 
-/// Check for key presses (non-blocking) - ESC to cancel
+/// Check for key presses (non-blocking) - ESC to cancel, Ctrl+B to background
 pub fn check_key_action() -> KeyAction {
     if event::poll(Duration::from_millis(0)).unwrap_or(false) {
         if let Ok(Event::Key(key)) = event::read() {
@@ -197,7 +198,10 @@ pub fn check_key_action() -> KeyAction {
                 if key.code == KeyCode::Esc {
                     return KeyAction::Cancel;
                 }
-                // Ctrl+B reserved for future background transfer support
+                // Ctrl+B to move transfer to background
+                if key.code == KeyCode::Char('b') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    return KeyAction::Background;
+                }
             }
         }
     }
@@ -272,6 +276,10 @@ pub fn print_ftp_help() {
     println!("  cancel <id>             - Cancel a transfer");
     println!("  clear-jobs              - Clear completed transfers");
     println!();
+    println!("{}", "  During transfers:".bright_cyan());
+    println!("  ESC                     - Cancel transfer");
+    println!("  Ctrl+B                  - Move transfer to background");
+    println!();
     println!("{}", "  Local commands:".bright_cyan());
     println!("  lcd <directory>         - Change local directory");
     println!("  lpwd                    - Print local working directory");
@@ -302,6 +310,10 @@ pub fn print_sftp_help() {
     println!("  cancel <id>             - Cancel a transfer");
     println!("  clear-jobs              - Clear completed transfers");
     println!();
+    println!("{}", "  During transfers:".bright_cyan());
+    println!("  ESC                     - Cancel transfer");
+    println!("  Ctrl+B                  - Move transfer to background");
+    println!();
     println!("{}", "  Local commands:".bright_cyan());
     println!("  lcd <directory>         - Change local directory");
     println!("  lpwd                    - Print local working directory");
@@ -316,17 +328,25 @@ use indicatif::{ProgressBar, ProgressStyle};
 
 /// Create a simple progress bar without transfer ID (for foreground transfers)
 pub fn create_simple_progress_bar(file_name: &str, file_size: Option<u64>) -> ProgressBar {
+    use owo_colors::OwoColorize;
+    
     if let Some(size) = file_size {
         let pb = ProgressBar::new(size);
+        
+        // Create the template with ANSI color codes directly
+        let help_text = format!("{}", "- ESC to cancel or Ctrl+B to background".green());
+        let template_str = format!("{{msg}} [{{bar:40.cyan/blue}}] {{bytes}}/{{total_bytes}} ({{eta}}) {}", help_text);
+        
         pb.set_style(ProgressStyle::default_bar()
-            .template("{msg} [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta}) {dim}- ESC to cancel{dim}")
+            .template(&template_str)
             .unwrap()
             .progress_chars("#>-"));
         pb.set_message(format!("Downloading {}", file_name));
         pb
     } else {
         let pb = ProgressBar::new_spinner();
-        pb.set_message(format!("Downloading {} (unknown size) - ESC to cancel", file_name));
+        let help_text = format!("{}", "- ESC to cancel or Ctrl+B to background".green());
+        pb.set_message(format!("Downloading {} (unknown size) {}", file_name, help_text));
         pb
     }
 }
