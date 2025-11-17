@@ -46,19 +46,85 @@ pub struct CommandCompleter {
     commands: Vec<String>,
     remote_files: Arc<Mutex<Vec<String>>>,
     remote_commands: Vec<&'static str>,
+    local_commands: Vec<&'static str>,
 }
 
 impl CommandCompleter {
     pub fn new(commands: Vec<String>, remote_commands: Vec<&'static str>) -> Self {
+        let local_commands = vec!["lcd", "lls", "put", "upload", "mput"];
         Self {
             commands,
             remote_files: Arc::new(Mutex::new(Vec::new())),
             remote_commands,
+            local_commands,
         }
     }
 
     pub fn remote_files_ref(&self) -> Arc<Mutex<Vec<String>>> {
         Arc::clone(&self.remote_files)
+    }
+
+    /// Get local files and directories for completion
+    fn get_local_files(&self, partial_path: &str) -> Vec<String> {
+        use std::path::Path;
+
+        // Determine the directory to search and the prefix to match
+        let (search_dir, prefix) = if partial_path.is_empty() {
+            (".", "")
+        } else {
+            let path = Path::new(partial_path);
+            if partial_path.ends_with('/') || partial_path.ends_with('\\') {
+                // User typed a directory separator, complete from that directory
+                (partial_path, "")
+            } else if let Some(parent) = path.parent() {
+                let parent_str = parent.to_str().unwrap_or(".");
+                let parent_str = if parent_str.is_empty() { "." } else { parent_str };
+                let file_name = path.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("");
+                (parent_str, file_name)
+            } else {
+                (".", partial_path)
+            }
+        };
+
+        // Read directory and collect matching entries
+        let mut results = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(search_dir) {
+            for entry in entries.flatten() {
+                if let Ok(name) = entry.file_name().into_string() {
+                    // Skip hidden files on Unix (starting with .)
+                    if name.starts_with('.') && !prefix.starts_with('.') {
+                        continue;
+                    }
+
+                    if name.starts_with(prefix) {
+                        // Build the full path to return
+                        let full_path = if search_dir == "." && !partial_path.contains('/') && !partial_path.contains('\\') {
+                            name.clone()
+                        } else {
+                            let separator = if search_dir.contains('\\') { "\\" } else { "/" };
+                            if search_dir == "." {
+                                name.clone()
+                            } else {
+                                format!("{}{}{}", search_dir.trim_end_matches('/').trim_end_matches('\\'), separator, name)
+                            }
+                        };
+
+                        // Add trailing separator for directories
+                        if entry.path().is_dir() {
+                            let separator = if full_path.contains('\\') { "\\" } else { "/" };
+                            results.push(format!("{}{}", full_path, separator));
+                        } else {
+                            results.push(full_path);
+                        }
+                    }
+                }
+            }
+        }
+
+        results.sort();
+        results
     }
 }
 
@@ -91,14 +157,53 @@ impl rustyline::completion::Completer for CommandCompleter {
             // We're completing an argument (file/directory name)
             let command = line_prefix[..space_pos].trim();
 
-            if self.remote_commands.contains(&command) {
-                // Find where the argument starts (skip whitespace after command)
+            // Check if this is a local file command
+            if self.local_commands.contains(&command) {
+                // Complete with local files
                 let after_cmd = &line_prefix[space_pos..];
                 let trimmed_start = after_cmd.len() - after_cmd.trim_start().len();
                 let arg_start = space_pos + trimmed_start;
 
                 let partial = &line_prefix[arg_start..];
-                
+
+                // Check if the partial starts with a quote and strip it for matching
+                let (search_term, in_quotes, replacement_start) = if partial.starts_with('"') {
+                    (&partial[1..], true, arg_start + 1)
+                } else {
+                    (partial, false, arg_start)
+                };
+
+                let local_files = self.get_local_files(search_term);
+                let candidates: Vec<Pair> = local_files
+                    .iter()
+                    .map(|file| {
+                        // Escape spaces in filenames for the replacement
+                        let escaped = if file.contains(' ') {
+                            if in_quotes {
+                                // Already in quotes, complete and add closing quote
+                                format!("{}\"", file)
+                            } else {
+                                // Add quotes around the filename
+                                format!("\"{}\"", file)
+                            }
+                        } else {
+                            file.clone()
+                        };
+                        Pair {
+                            display: file.clone(),
+                            replacement: escaped,
+                        }
+                    })
+                    .collect();
+                return Ok((replacement_start, candidates));
+            } else if self.remote_commands.contains(&command) {
+                // Complete with remote files
+                let after_cmd = &line_prefix[space_pos..];
+                let trimmed_start = after_cmd.len() - after_cmd.trim_start().len();
+                let arg_start = space_pos + trimmed_start;
+
+                let partial = &line_prefix[arg_start..];
+
                 // Check if the partial starts with a quote and strip it for matching
                 let (search_term, in_quotes, replacement_start) = if partial.starts_with('"') {
                     (&partial[1..], true, arg_start + 1)

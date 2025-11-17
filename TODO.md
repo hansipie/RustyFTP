@@ -57,11 +57,11 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 - [x] Implémenter `Completer` trait de `rustyline`
 - [x] Auto-complétion des commandes (help, ls, cd, etc.)
 - [x] Auto-complétion des chemins distants (cache du dernier `ls`)
-- [ ] Auto-complétion des chemins locaux
+- [x] Auto-complétion des chemins locaux
 - [x] Support de la touche Tab
 
 **Crate utilisée :** `rustyline` avec custom `Completer`
-**Note :** Auto-complétion des commandes et fichiers/répertoires distants implémentée. Le cache est mis à jour automatiquement après chaque `ls` ou `cd`. Les chemins locaux pourront être ajoutés plus tard.
+**Note :** Auto-complétion complète implémentée pour les commandes, fichiers/répertoires distants ET locaux. Le cache des fichiers distants est mis à jour automatiquement après chaque `ls` ou `cd`. Les chemins locaux sont complétés dynamiquement pour les commandes `lcd`, `lls`, `put`, `upload`, et `mput`. Support des espaces dans les noms de fichiers avec guillemets automatiques.
 
 ### ✅ 6. Barres de progression pour transfers
 - [x] Intégrer `indicatif` pour les progress bars
@@ -98,9 +98,9 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 - [x] `lpwd` - afficher le répertoire local courant
 - [x] `lls [path]` - lister les fichiers locaux
 - [x] Maintenir un état du CWD local
-- [ ] Intégration avec auto-complétion des paths locaux
+- [x] Intégration avec auto-complétion des paths locaux
 
-**Implémenté :** Utilise `std::env::current_dir()` et `std::env::set_current_dir()`. Coloration des répertoires en bleu.
+**Implémenté :** Utilise `std::env::current_dir()` et `std::env::set_current_dir()`. Coloration des répertoires en bleu. Auto-complétion des chemins locaux pour `lcd`, `lls`, `put`, `upload`, et `mput` avec support des répertoires imbriqués et des espaces dans les noms de fichiers.
 
 ### 💡 9. Mode synchronisation
 - [ ] Concevoir l'API de la commande `sync`
@@ -284,5 +284,459 @@ tracing-subscriber = "0.3"   # Logging (#11) [optionnel]
 
 ---
 
-**Dernière mise à jour :** 2025-11-16
-**Status global :** ✅ Phase 1 complétée - ✅ Phase 2 complétée (Amélioration UX) - ✅ Phase 3 complétée (Features productivité) - ✅ Phase 4 complétée (Parité FTP/SFTP) - ✅ Transfer resume (#16 complété)
+## 🔧 Qualité de Code & Refactoring
+
+**Source :** Revue de qualité de code (2025-11-17)
+**Évaluation globale :** 7/10 (Architecture solide, mais dette technique importante)
+
+### ⭐ Phase 1 : Fondations Critiques (1-2 semaines)
+
+#### 20. Tests unitaires et couverture
+**Priorité :** CRITIQUE ❌
+**Problème :** Couverture actuelle < 10%, seulement `pattern.rs` et `bookmarks.rs` testés
+
+- [ ] Ajouter tests pour `common.rs`
+  - [ ] `parse_command_line()` avec guillemets et échappements
+  - [ ] `format_prompt()` avec truncation
+  - [ ] `format_size()` avec différentes unités
+  - [ ] `confirm()` avec différentes entrées utilisateur
+- [ ] Ajouter tests pour `listing.rs`
+  - [ ] `FileEntry::parse_ftp_line()` avec différents formats serveurs
+  - [ ] `sort_entries()` par nom/taille/date
+  - [ ] Parsing des permissions UNIX
+  - [ ] Parsing des dates (différents formats)
+- [ ] Ajouter tests pour `transfer_manager.rs`
+  - [ ] Création et gestion des IDs uniques
+  - [ ] Transitions d'états (running → completed/failed)
+  - [ ] Annulation de transferts
+  - [ ] Nettoyage des transferts terminés
+  - [ ] Thread safety des opérations concurrentes
+- [ ] Ajouter tests pour `help.rs`
+  - [ ] Génération de l'aide pour toutes les commandes
+  - [ ] Formatage et colorisation
+- [ ] Ajouter tests pour `banner.rs`
+  - [ ] Affichage du banner avec différentes largeurs de terminal
+- [ ] Tests d'intégration (avec mock servers)
+  - [ ] Commandes FTP de base (ls, cd, get, put)
+  - [ ] Commandes SFTP de base
+  - [ ] Transferts en arrière-plan
+  - [ ] Gestion d'erreurs réseau
+
+**Objectif :** 60-80% de couverture de code
+
+**Crates suggérées :**
+```toml
+[dev-dependencies]
+tempfile = "3.0"        # Fichiers temporaires pour tests
+assert_cmd = "2.0"      # Tests CLI
+predicates = "3.0"      # Assertions avancées
+mockito = "1.0"         # Mock HTTP/FTP servers (optionnel)
+```
+
+#### 21. Éliminer les `.unwrap()` dangereux
+**Priorité :** CRITIQUE ❌
+**Problème :** Risque de panic si mutex empoisonné ou erreur non gérée
+
+- [ ] Remplacer `.lock().unwrap()` dans `transfer_manager.rs`
+  - [ ] Créer une fonction helper `lock_or_log()` pour gérer les mutex empoisonnés
+  - [ ] Alternative : utiliser `.expect()` avec message explicite
+- [ ] Remplacer `.lock().unwrap()` dans `ftp_transfer.rs`
+- [ ] Remplacer `.lock().unwrap()` dans `sftp_transfer.rs`
+- [ ] Auditer tous les autres `.unwrap()` dans la codebase
+  - [ ] Identifier ceux qui sont "safe" (documentés)
+  - [ ] Remplacer les autres par gestion d'erreur propre
+- [ ] Ajouter clippy lint : `#![warn(clippy::unwrap_used)]`
+
+**Pattern recommandé :**
+```rust
+// Au lieu de:
+*self.status.lock().unwrap()
+
+// Utiliser:
+match self.status.lock() {
+    Ok(status) => *status,
+    Err(poisoned) => {
+        eprintln!("Mutex poisoned: {}", poisoned);
+        poisoned.into_inner()  // Récupérer la valeur quand même
+    }
+}
+```
+
+#### 22. Exécuter clippy et corriger warnings
+**Priorité :** HAUTE ⭐
+
+- [ ] Exécuter `cargo clippy -- -W clippy::all`
+- [ ] Corriger tous les warnings de niveau "warn"
+- [ ] Activer clippy dans CI (si configuré)
+- [ ] Ajouter lints strictes dans `main.rs` :
+```rust
+#![warn(clippy::unwrap_used)]
+#![warn(clippy::expect_used)]
+#![warn(clippy::panic)]
+#![warn(clippy::todo)]
+```
+
+#### 23. Documentation inline (doc comments)
+**Priorité :** HAUTE ⭐
+**Problème :** Aucune documentation inline, difficile à maintenir
+
+- [ ] Ajouter doc comments aux structs publiques
+  - [ ] `TransferManager`
+  - [ ] `TransferTask`
+  - [ ] `FileEntry`
+  - [ ] `ProgressInfo`
+  - [ ] `Bookmark`
+- [ ] Ajouter doc comments aux fonctions publiques
+  - [ ] `run_ftp_client()`
+  - [ ] `run_sftp_client()`
+  - [ ] Toutes les fonctions de `common.rs`
+  - [ ] Toutes les fonctions de `listing.rs`
+- [ ] Ajouter documentation module-level (`//!`)
+  - [ ] Chaque fichier .rs doit avoir un résumé de son rôle
+- [ ] Générer la doc et vérifier : `cargo doc --open`
+- [ ] Ajouter exemples d'utilisation dans les doc comments importants
+
+**Format attendu :**
+```rust
+/// Télécharge un fichier depuis le serveur distant
+///
+/// # Arguments
+/// * `remote_file` - Chemin du fichier sur le serveur
+/// * `local_file` - Chemin de destination local
+///
+/// # Returns
+/// `Ok(())` en cas de succès, erreur sinon
+///
+/// # Examples
+/// ```no_run
+/// download_file("remote.txt", "local.txt")?;
+/// ```
+pub fn download_file(&mut self, remote_file: &str, local_file: &str) -> Result<()>
+```
+
+---
+
+### ⭐ Phase 2 : Refactoring Structurel (2-3 semaines)
+
+#### 24. Créer un trait `FileTransferClient` commun
+**Priorité :** CRITIQUE ❌
+**Problème :** 70-80% de duplication entre `ftp_client.rs` (1299 lignes) et `sftp_client.rs` (1344 lignes)
+
+- [ ] Concevoir le trait `FileTransferClient`
+```rust
+pub trait FileTransferClient {
+    fn list_files(&mut self, path: Option<&str>) -> Result<Vec<FileEntry>>;
+    fn change_directory(&mut self, path: &str) -> Result<String>;
+    fn print_working_directory(&self) -> Result<String>;
+    fn download_file(&mut self, remote: &str, local: &str, resume: bool) -> Result<()>;
+    fn upload_file(&mut self, local: &str, remote: &str, resume: bool) -> Result<()>;
+    fn delete_file(&mut self, path: &str) -> Result<()>;
+    fn make_directory(&mut self, path: &str) -> Result<()>;
+    fn remove_directory(&mut self, path: &str) -> Result<()>;
+    fn rename(&mut self, from: &str, to: &str) -> Result<()>;
+    fn file_info(&mut self, path: &str) -> Result<FileEntry>;
+    fn reconnect(&mut self) -> Result<()>;
+}
+```
+
+- [ ] Implémenter `FileTransferClient` pour `FtpClient` (wrapper autour de `FtpStream`)
+- [ ] Implémenter `FileTransferClient` pour `SftpClient` (wrapper autour de `Session` + `Sftp`)
+- [ ] Extraire la logique REPL commune dans `repl.rs`
+```rust
+pub fn run_repl<C: FileTransferClient>(
+    client: &mut C,
+    transfer_manager: Arc<TransferManager>,
+    // ...
+) -> Result<()>
+```
+- [ ] Migrer les commandes vers le REPL générique
+- [ ] Supprimer le code dupliqué des anciens clients
+- [ ] Vérifier que tous les tests passent
+
+**Impact estimé :** Réduction de ~1000 lignes de code dupliqué
+
+#### 25. Découper les fonctions monstrueuses
+**Priorité :** HAUTE ⭐
+**Problème :** `run_ftp_client()` = 1299 lignes, `run_sftp_client()` = 1344 lignes en UNE fonction
+
+- [ ] Extraire le parsing de commandes dans une fonction séparée
+```rust
+fn parse_command(input: &str) -> Command {
+    // Parsing logique
+}
+```
+- [ ] Extraire chaque commande dans une fonction
+  - [ ] `handle_ls_command()`
+  - [ ] `handle_cd_command()`
+  - [ ] `handle_get_command()`
+  - [ ] `handle_put_command()`
+  - [ ] etc.
+- [ ] Créer une structure `ClientSession` pour encapsuler l'état
+```rust
+struct ClientSession<C: FileTransferClient> {
+    client: C,
+    current_dir: String,
+    editor: Editor<CommandCompleter>,
+    transfer_manager: Arc<TransferManager>,
+}
+```
+- [ ] Appliquer le pattern Command ou Strategy pour les commandes
+
+**Objectif :** Fonctions de max 50 lignes (idéal 10-30 lignes)
+
+#### 26. Type d'erreur custom avec `thiserror`
+**Priorité :** MOYENNE 🎯
+**Problème :** Gestion d'erreurs incohérente, mix de patterns
+
+- [ ] Ajouter `thiserror = "1.0"` dans Cargo.toml
+- [ ] Créer `src/error.rs` :
+```rust
+#[derive(Debug, thiserror::Error)]
+pub enum RustyFtpError {
+    #[error("FTP error: {0}")]
+    Ftp(#[from] FtpError),
+
+    #[error("SFTP error: {0}")]
+    Sftp(#[from] ssh2::Error),
+
+    #[error("IO error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("Connection error: {0}")]
+    Connection(String),
+
+    #[error("Authentication failed")]
+    AuthenticationFailed,
+
+    #[error("File not found: {0}")]
+    FileNotFound(String),
+
+    #[error("Permission denied: {0}")]
+    PermissionDenied(String),
+
+    #[error("Transfer cancelled by user")]
+    TransferCancelled,
+
+    #[error("Transfer failed: {0}")]
+    TransferFailed(String),
+}
+
+pub type Result<T> = std::result::Result<T, RustyFtpError>;
+```
+- [ ] Remplacer `anyhow::Result` par `Result<T>` custom
+- [ ] Migrer tous les `.map_err()` vers le nouveau type
+- [ ] Améliorer les messages d'erreur utilisateur
+
+#### 27. Restructurer l'arborescence du projet
+**Priorité :** BASSE 💡
+**Problème :** Tous les fichiers dans `src/` en flat, difficile à naviguer
+
+- [ ] Créer la nouvelle structure :
+```
+src/
+├── clients/
+│   ├── mod.rs
+│   ├── trait.rs         # FileTransferClient trait
+│   ├── ftp.rs
+│   └── sftp.rs
+├── transfers/
+│   ├── mod.rs
+│   ├── manager.rs
+│   ├── ftp.rs
+│   └── sftp.rs
+├── ui/
+│   ├── mod.rs
+│   ├── repl.rs
+│   ├── common.rs
+│   ├── banner.rs
+│   ├── help.rs
+│   └── listing.rs
+├── config/
+│   ├── mod.rs
+│   └── bookmarks.rs
+├── utils/
+│   ├── mod.rs
+│   └── pattern.rs
+├── error.rs
+└── main.rs
+```
+- [ ] Migrer les fichiers progressivement
+- [ ] Mettre à jour les imports
+- [ ] Vérifier la compilation
+
+---
+
+### 🎯 Phase 3 : Sécurité & Performance (1-2 semaines)
+
+#### 28. Sécurisation des mots de passe
+**Priorité :** HAUTE ⭐ (Sécurité)
+**Problème :** Mots de passe restent en mémoire, pas de nettoyage
+
+- [ ] Ajouter `zeroize = "1.7"` dans Cargo.toml
+- [ ] Utiliser `Zeroizing<String>` pour les passwords :
+```rust
+use zeroize::Zeroizing;
+
+let password = Zeroizing::new(rpassword::prompt_password("Password: ")?);
+// Utilisé normalement
+// Automatiquement nettoyé à la fin du scope
+```
+- [ ] Auditer tous les endroits où les passwords sont manipulés
+- [ ] S'assurer qu'ils ne sont pas clonés inutilement
+- [ ] Ne jamais logger les passwords (audit des eprintln!)
+
+#### 29. Validation des certificats et host keys
+**Priorité :** HAUTE ⭐ (Sécurité)
+**Problème :** Pas de vérification visible des certificats FTPS/SFTP
+
+- [ ] Ajouter options CLI pour contrôle TLS :
+  - [ ] `--insecure` : Skip certificate validation (avec warning)
+  - [ ] `--cert <path>` : Custom CA certificate
+  - [ ] `--tls-version <version>` : Min TLS version (1.2, 1.3)
+- [ ] Pour SFTP : Implémenter vérification host key
+  - [ ] Stocker dans `~/.rustyftp/known_hosts`
+  - [ ] Prompt utilisateur lors de première connexion
+  - [ ] Warning si host key change
+- [ ] Pour FTPS : Configurer suppaftp avec validation stricte
+- [ ] Documenter les implications de sécurité
+
+#### 30. Sanitization des chemins utilisateur
+**Priorité :** MOYENNE 🎯 (Sécurité)
+**Problème :** Risque d'injection avec `../../../` dans les chemins
+
+- [ ] Créer fonction `sanitize_path()`
+```rust
+fn sanitize_path(path: &str) -> Result<String> {
+    // Bloquer ".." excessifs
+    // Valider caractères dangereux
+    // Normaliser le chemin
+}
+```
+- [ ] Appliquer à tous les inputs de chemins avant envoi au serveur
+- [ ] Tester avec chemins malicieux
+- [ ] Documenter les limitations
+
+#### 31. Optimisation des performances
+**Priorité :** MOYENNE 🎯
+**Problème :** Lock mutex à chaque buffer read, allocations inutiles
+
+- [ ] Réduire fréquence de lock dans les transferts
+```rust
+// Au lieu de lock à chaque buffer:
+if buffer_count % 10 == 0 {  // Lock tous les 10 buffers
+    task.lock().unwrap().update_progress(total_bytes);
+}
+```
+- [ ] Utiliser `Arc<str>` au lieu de `String` pour données immutables partagées
+- [ ] Profiler avec `cargo flamegraph` pour identifier bottlenecks
+- [ ] Optimiser `FileEntry::parse_ftp_line()` :
+  - [ ] Éviter `.collect()` quand possible
+  - [ ] Utiliser des iterators
+- [ ] Implémenter connection pooling pour transferts batch
+  - [ ] Pool de connexions réutilisables
+  - [ ] Limite configurable (ex: 5 connexions max)
+
+#### 32. Benchmarks de performance
+**Priorité :** BASSE 💡
+
+- [ ] Ajouter `criterion = "0.5"` dans dev-dependencies
+- [ ] Créer `benches/transfer_bench.rs`
+  - [ ] Benchmark vitesse de transfert vs clients natifs
+  - [ ] Benchmark parsing de listings
+  - [ ] Benchmark pattern matching
+- [ ] Créer `benches/command_bench.rs`
+  - [ ] Benchmark temps de complétion
+  - [ ] Benchmark parsing de commandes
+- [ ] Exécuter : `cargo bench`
+
+---
+
+### 💡 Phase 4 : Polish & Finitions (1 semaine)
+
+#### 33. Améliorer les messages d'erreur
+**Priorité :** MOYENNE 🎯
+
+- [ ] Réviser tous les `eprintln!` pour cohérence
+- [ ] Ajouter des suggestions dans les erreurs :
+```rust
+eprintln!("Failed to connect to {}:{}", host, port);
+eprintln!("Tip: Check if the server is running and the port is correct");
+```
+- [ ] Éviter de leak des informations système sensibles
+- [ ] Utiliser `.context()` d'anyhow pour enrichir les erreurs
+
+#### 34. CI/CD et automatisation
+**Priorité :** BASSE 💡
+
+- [ ] Créer `.github/workflows/ci.yml` (si GitHub)
+  - [ ] `cargo test` sur chaque commit
+  - [ ] `cargo clippy` avec warnings as errors
+  - [ ] `cargo fmt --check`
+  - [ ] `cargo audit` pour vulnérabilités
+- [ ] Pre-commit hooks locaux
+  - [ ] Auto-format avec `rustfmt`
+  - [ ] Run clippy
+- [ ] Badge de build status dans README
+
+#### 35. Audit final et nettoyage
+**Priorité :** MOYENNE 🎯
+
+- [ ] Exécuter `cargo audit` pour vulnérabilités
+- [ ] Mettre à jour toutes les dépendances : `cargo update`
+- [ ] Vérifier licences des dépendances : `cargo license`
+- [ ] Supprimer code mort avec `cargo-udeps`
+- [ ] Vérifier `cargo deny` pour politique de dépendances
+- [ ] Documenter l'architecture finale dans `docs/ARCHITECTURE.md`
+
+---
+
+## 📊 Métriques de Qualité
+
+### État Actuel (2025-11-17)
+- **Score global :** 7/10
+- **Tests :** < 10% de couverture ❌
+- **Documentation :** Pas de doc comments ❌
+- **Duplication :** ~70-80% entre FTP/SFTP ❌
+- **Sécurité :** Basique, amélioration nécessaire ⚠️
+- **Performance :** Acceptable, optimisations possibles ⚠️
+
+### Objectifs Post-Refactoring
+- **Score global :** 9/10 ✅
+- **Tests :** 60-80% de couverture ✅
+- **Documentation :** Complète avec exemples ✅
+- **Duplication :** < 10% (trait commun) ✅
+- **Sécurité :** Password zeroization, cert validation ✅
+- **Performance :** Profiled et optimisé ✅
+
+---
+
+## 🔗 Nouvelles Dépendances Suggérées
+
+```toml
+[dependencies]
+# Sécurité
+zeroize = "1.7"              # Nettoyage sécurisé passwords (#28)
+
+# Gestion d'erreurs
+thiserror = "1.0"            # Custom error types (#26)
+
+[dev-dependencies]
+# Testing
+tempfile = "3.0"             # Tests avec fichiers temporaires (#20)
+assert_cmd = "2.0"           # Tests CLI end-to-end (#20)
+predicates = "3.0"           # Assertions avancées (#20)
+mockito = "1.0"              # Mock servers (optionnel) (#20)
+
+# Performance
+criterion = "0.5"            # Benchmarks (#32)
+
+# CI/CD tools
+cargo-audit = "*"            # Vulnérabilités (#35)
+cargo-udeps = "*"            # Dépendances inutilisées (#35)
+cargo-deny = "*"             # Politique de dépendances (#35)
+```
+
+---
+
+**Dernière mise à jour :** 2025-11-17
+**Status global :** ✅ Phase 1-4 Features complétées | 🚧 Qualité de Code en cours
