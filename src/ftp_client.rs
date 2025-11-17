@@ -113,6 +113,17 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
         // History file doesn't exist yet, that's okay
     }
 
+    // Initialize completion cache with current directory contents
+    if let Ok(files) = ftp.list(None) {
+        let filenames: Vec<String> = files.iter()
+            .filter_map(|line| FileEntry::parse_ftp_line(line))
+            .map(|e| e.name)
+            .collect();
+        if let Ok(mut remote) = remote_files_ref.lock() {
+            *remote = filenames;
+        }
+    }
+
     loop {
         let prompt = format_prompt("ftp", &current_dir);
         let readline = rl.readline(&prompt);

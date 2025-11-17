@@ -301,7 +301,9 @@ pub fn background_sftp_batch_download(
                 }
                 Err(e) => {
                     task_lock.mark_failed();
-                    eprintln!("\n{}", format!("✗ Batch transfer #{} failed: {}", task_lock.id, e).red());
+                    if !e.to_string().contains("cancelled by user") {
+                        eprintln!("\n{}", format!("✗ Batch transfer #{} failed: {}", task_lock.id, e).red());
+                    }
                 }
             }
             task_lock.id

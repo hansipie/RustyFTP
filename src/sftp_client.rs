@@ -116,7 +116,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
         anyhow::bail!("Authentication failed");
     }
 
-    let sftp = sess.sftp().context("Failed to create SFTP session")?;
+    let mut sftp = sess.sftp().context("Failed to create SFTP session")?;
 
     println!("{}", "Connected successfully!".green());
     println!("Type 'help' for available commands");
@@ -153,6 +153,21 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
     let history_path = get_history_path();
     if rl.load_history(&history_path).is_err() {
         // History file doesn't exist yet, that's okay
+    }
+
+    // Initialize completion cache with current directory contents
+    if let Ok(entries) = sftp.readdir(Path::new(&current_dir)) {
+        let filenames: Vec<String> = entries.iter()
+            .filter_map(|(path, _stat)| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .filter(|name| *name != "." && *name != "..")
+                    .map(|name| name.to_string())
+            })
+            .collect();
+        if let Ok(mut remote) = remote_files_ref.lock() {
+            *remote = filenames;
+        }
     }
 
     loop {
