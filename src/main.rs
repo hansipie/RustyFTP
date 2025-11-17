@@ -1,5 +1,6 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use zeroize::Zeroizing;
 
 #[macro_use]
 mod command_helpers;
@@ -112,11 +113,11 @@ fn main() -> Result<()> {
             secure,
             help: _,
         } => {
-            let password = rpassword::prompt_password("Password: ")?;
+            let password = Zeroizing::new(rpassword::prompt_password("Password: ")?);
             ftp_client::run_ftp_client(&host, port, &user, &password, secure)?;
         }
         Commands::Sftp { host, port, user, help: _ } => {
-            let password = rpassword::prompt_password("Password: ")?;
+            let password = Zeroizing::new(rpassword::prompt_password("Password: ")?);
             sftp_client::run_sftp_client(&host, port, &user, &password)?;
         }
         Commands::Connect { name, help: _ } => {
@@ -133,7 +134,7 @@ fn main() -> Result<()> {
                     conn.port
                 );
 
-                let password = rpassword::prompt_password(&format!("Password for {}: ", conn.user))?;
+                let password = Zeroizing::new(rpassword::prompt_password(&format!("Password for {}: ", conn.user))?);
 
                 match conn.protocol {
                     Protocol::Ftp => {

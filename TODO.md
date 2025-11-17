@@ -568,22 +568,18 @@ src/
 
 ### 🎯 Phase 3 : Sécurité & Performance (1-2 semaines)
 
-#### 28. Sécurisation des mots de passe
+#### ✅ 28. Sécurisation des mots de passe
 **Priorité :** HAUTE ⭐ (Sécurité)
-**Problème :** Mots de passe restent en mémoire, pas de nettoyage
+**Statut :** ✅ COMPLÉTÉ
 
-- [ ] Ajouter `zeroize = "1.7"` dans Cargo.toml
-- [ ] Utiliser `Zeroizing<String>` pour les passwords :
-```rust
-use zeroize::Zeroizing;
+- [x] Ajouter `zeroize = "1.8"` dans Cargo.toml
+- [x] Utiliser `Zeroizing<String>` pour les passwords dans main.rs
+- [x] Tous les mots de passe utilisent maintenant Zeroizing
+- [x] Nettoyage automatique à la fin du scope
+- [x] Aucun clonage inutile de passwords
+- [x] Audit confirmé : Aucun logging de passwords
 
-let password = Zeroizing::new(rpassword::prompt_password("Password: ")?);
-// Utilisé normalement
-// Automatiquement nettoyé à la fin du scope
-```
-- [ ] Auditer tous les endroits où les passwords sont manipulés
-- [ ] S'assurer qu'ils ne sont pas clonés inutilement
-- [ ] Ne jamais logger les passwords (audit des eprintln!)
+**Implémenté :** Tous les mots de passe dans `main.rs` utilisent maintenant `Zeroizing::new()` qui nettoie automatiquement la mémoire lorsque la variable sort du scope. Grâce au trait `Deref`, `Zeroizing<String>` peut être utilisé transparently comme `&str` sans modification des signatures de fonctions existantes. Les mots de passe sont automatiquement effacés de la mémoire après utilisation, réduisant les risques de fuite en cas de dump mémoire ou d'exploitation.
 
 #### 29. Validation des certificats et host keys
 **Priorité :** HAUTE ⭐ (Sécurité)

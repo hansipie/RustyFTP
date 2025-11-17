@@ -826,7 +826,6 @@ pub fn print_job_details(manager: &TransferManager, id: usize) {
 /// Recursively collect local files matching a pattern
 /// Returns a list of (relative_path, full_path) tuples
 pub fn collect_local_files_recursive(base_dir: &str, pattern: &str) -> Result<Vec<(String, String)>, String> {
-    use crate::pattern::filter_by_pattern;
     use std::path::Path;
 
     let mut results = Vec::new();
@@ -878,6 +877,7 @@ pub fn collect_local_files_recursive(base_dir: &str, pattern: &str) -> Result<Ve
 }
 
 /// Structure to hold information about a remote file or directory
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct RemoteFileInfo {
     pub name: String,
