@@ -33,21 +33,70 @@ fn resolve_path(current_dir: &str, path: &str) -> String {
 fn reconnect_sftp(host: &str, port: u16, user: &str, password: &str) -> Result<(Session, ssh2::Sftp)> {
     let tcp = TcpStream::connect(format!("{}:{}", host, port))
         .context("Failed to reconnect to SSH server")?;
-    
+
     let mut sess = Session::new().context("Failed to create SSH session")?;
     sess.set_tcp_stream(tcp);
     sess.handshake().context("Failed to perform SSH handshake")?;
-    
+
     sess.userauth_password(user, password)
         .context("Failed to authenticate")?;
-    
+
     if !sess.authenticated() {
         anyhow::bail!("Authentication failed");
     }
-    
+
     let sftp = sess.sftp().context("Failed to create SFTP session")?;
-    
+
     Ok((sess, sftp))
+}
+
+/// Check if an SSH2 error is a connection error that warrants a retry
+fn is_ssh_connection_error(err: &ssh2::Error) -> bool {
+    use ssh2::ErrorCode;
+    matches!(err.code(),
+        ErrorCode::Session(_) |
+        ErrorCode::SFTP(_)
+    ) || err.message().contains("broken pipe")
+      || err.message().contains("connection")
+      || err.message().contains("Connection")
+}
+
+/// Macro to execute SFTP commands with automatic reconnection on connection errors
+macro_rules! sftp_retry {
+    ($sess:expr, $sftp:expr, $host:expr, $port:expr, $user:expr, $password:expr, $current_dir:expr, $operation:expr) => {{
+        let result = $operation(&$sess, &$sftp);
+
+        if let Err(ref e) = result {
+            // Check if this is an ssh2::Error that indicates connection loss
+            if let Some(ssh_err) = e.downcast_ref::<ssh2::Error>() {
+                if is_ssh_connection_error(ssh_err) {
+                    eprintln!("{}", "Connection lost. Reconnecting...".yellow());
+
+                    match reconnect_sftp($host, $port, $user, $password) {
+                        Ok((new_sess, new_sftp)) => {
+                            // Restore current directory after reconnection
+                            let _ = new_sftp.realpath(&std::path::Path::new(&$current_dir));
+                            $sess = new_sess;
+                            $sftp = new_sftp;
+
+                            eprintln!("{}", "Reconnected. Retrying command...".green());
+                            $operation(&$sess, &$sftp)
+                        }
+                        Err(reconnect_err) => {
+                            eprintln!("{}", format!("Failed to reconnect: {}", reconnect_err).red());
+                            result
+                        }
+                    }
+                } else {
+                    result
+                }
+            } else {
+                result
+            }
+        } else {
+            result
+        }
+    }};
 }
 
 pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Result<()> {
@@ -164,7 +213,10 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             .map(|p| resolve_path(&current_dir, p))
                             .unwrap_or_else(|| current_dir.clone());
 
-                        match sftp.readdir(Path::new(&target_path)) {
+                        let target_path_copy = target_path.clone();
+                        match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
+                            sftp.readdir(Path::new(&target_path_copy)).context("Failed to list directory")
+                        }) {
                             Ok(files) => {
                                 // Convert to FileEntry
                                 let mut entries: Vec<FileEntry> = files.iter()
@@ -240,17 +292,23 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             continue;
                         }
                         let full_path = resolve_path(&current_dir, &parts[1]);
+                        let full_path_copy = full_path.clone();
 
                         // Verify the directory exists by trying to stat it
-                        match sftp.stat(Path::new(&full_path)) {
+                        match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
+                            sftp.stat(Path::new(&full_path_copy)).context("Failed to stat directory")
+                        }) {
                             Ok(stat) => {
                                 if stat.is_dir() {
+                                    let full_path_copy2 = full_path.clone();
                                     // Resolve to canonical path
-                                    match sftp.realpath(Path::new(&full_path)) {
+                                    match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
+                                        sftp.realpath(Path::new(&full_path_copy2)).context("Failed to resolve path")
+                                    }) {
                                         Ok(resolved) => {
                                             current_dir = resolved.display().to_string();
                                             println!("{}", format!("Changed directory to {}", current_dir).green());
-                                            
+
                                             // Update completion cache with new directory contents
                                             if let Ok(files) = sftp.readdir(Path::new(&current_dir)) {
                                                 let filenames: Vec<String> = files.iter()
@@ -277,7 +335,10 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                     "mkdir" => {
                         validate_args!(parts, 2, "Usage: mkdir <directory>");
                         let target_path = resolve_path(&current_dir, &parts[1]);
-                        match sftp.mkdir(Path::new(&target_path), 0o755) {
+                        let target_path_copy = target_path.clone();
+                        match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
+                            sftp.mkdir(Path::new(&target_path_copy), 0o755).context("Failed to create directory")
+                        }) {
                             Ok(_) => println!("{}", format!("Created directory {}", target_path).green()),
                             Err(e) => eprintln!("{}", format!("Error creating directory: {}", e).red()),
                         }
@@ -290,7 +351,10 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         let target_path = resolve_path(&current_dir, &parts[1]);
 
                         if force || confirm(&format!("Remove directory '{}'?", parts[1])) {
-                            match sftp.rmdir(Path::new(&target_path)) {
+                            let target_path_copy = target_path.clone();
+                            match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
+                                sftp.rmdir(Path::new(&target_path_copy)).context("Failed to remove directory")
+                            }) {
                                 Ok(_) => println!("{}", format!("Removed directory {}", target_path).green()),
                                 Err(e) => eprintln!("{}", format!("Error removing directory: {}", e).red()),
                             }
@@ -609,7 +673,10 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         let background = parts.len() > 2 && parts[2] == "&";
 
                         // Get list of files from current directory
-                        match sftp.readdir(Path::new(&current_dir)) {
+                        let current_dir_copy = current_dir.clone();
+                        match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
+                            sftp.readdir(Path::new(&current_dir_copy)).context("Failed to list directory")
+                        }) {
                             Ok(files) => {
                                 // Extract filenames (only files, not directories)
                                 let filenames: Vec<String> = files.iter()
@@ -1055,7 +1122,10 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         let target_path = resolve_path(&current_dir, &parts[1]);
 
                         if force || confirm(&format!("Delete '{}'?", parts[1])) {
-                            match sftp.unlink(Path::new(&target_path)) {
+                            let target_path_copy = target_path.clone();
+                            match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
+                                sftp.unlink(Path::new(&target_path_copy)).context("Failed to delete file")
+                            }) {
                                 Ok(_) => println!("{}", format!("Deleted {}", target_path).green()),
                                 Err(e) => eprintln!("{}", format!("Error deleting file: {}", e).red()),
                             }
@@ -1067,7 +1137,11 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         validate_args!(parts, 3, "Usage: rename <old_name> <new_name>");
                         let old_path = resolve_path(&current_dir, &parts[1]);
                         let new_path = resolve_path(&current_dir, &parts[2]);
-                        match sftp.rename(Path::new(&old_path), Path::new(&new_path), None) {
+                        let old_path_copy = old_path.clone();
+                        let new_path_copy = new_path.clone();
+                        match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
+                            sftp.rename(Path::new(&old_path_copy), Path::new(&new_path_copy), None).context("Failed to rename file")
+                        }) {
                             Ok(_) => println!("{}", format!("Renamed {} to {}", old_path, new_path).green()),
                             Err(e) => eprintln!("{}", format!("Error renaming file: {}", e).red()),
                         }
@@ -1075,7 +1149,10 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                     "stat" => {
                         validate_args!(parts, 2, "Usage: stat <file>");
                         let target_path = resolve_path(&current_dir, &parts[1]);
-                        match sftp.stat(Path::new(&target_path)) {
+                        let target_path_copy = target_path.clone();
+                        match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
+                            sftp.stat(Path::new(&target_path_copy)).context("Failed to get file stats")
+                        }) {
                             Ok(stat) => {
                                 println!("File: {}", target_path);
                                 println!("Size: {} bytes", stat.size.unwrap_or(0).to_string().yellow());

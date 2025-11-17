@@ -24,12 +24,53 @@ fn reconnect_ftp(host: &str, port: u16, user: &str, password: &str, _secure: boo
         .context("Failed to reconnect to FTP server")?;
     ftp.login(user, password)
         .context("Failed to login after reconnect")?;
-    
+
     // Set binary mode for all transfers (required for resume and binary files)
     ftp.transfer_type(suppaftp::types::FileType::Binary)
         .context("Failed to set binary transfer mode")?;
-    
+
     Ok(ftp)
+}
+
+/// Check if an FTP error is a connection error that warrants a retry
+fn is_connection_error(err: &FtpError) -> bool {
+    matches!(err,
+        FtpError::ConnectionError(_) |
+        FtpError::SecureError(_) |
+        FtpError::BadResponse
+    )
+}
+
+/// Macro to execute FTP commands with automatic reconnection on connection errors
+macro_rules! ftp_retry {
+    ($ftp:expr, $host:expr, $port:expr, $user:expr, $password:expr, $secure:expr, $current_dir:expr, $operation:expr) => {{
+        let result = $operation(&mut $ftp);
+
+        if let Err(ref e) = result {
+            if is_connection_error(e) {
+                eprintln!("{}", "Connection lost. Reconnecting...".yellow());
+
+                match reconnect_ftp($host, $port, $user, $password, $secure) {
+                    Ok(mut new_ftp) => {
+                        // Restore current directory after reconnection
+                        let _ = new_ftp.cwd(&$current_dir);
+                        $ftp = new_ftp;
+
+                        eprintln!("{}", "Reconnected. Retrying command...".green());
+                        $operation(&mut $ftp)
+                    }
+                    Err(reconnect_err) => {
+                        eprintln!("{}", format!("Failed to reconnect: {}", reconnect_err).red());
+                        result
+                    }
+                }
+            } else {
+                result
+            }
+        } else {
+            result
+        }
+    }};
 }
 
 pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure: bool) -> Result<()> {
@@ -125,7 +166,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             }
                         }
 
-                        match ftp.list(path_arg) {
+                        match ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| ftp.list(path_arg)) {
                             Ok(files) => {
                                 // Parse file entries
                                 let mut entries: Vec<FileEntry> = files.iter()
@@ -156,7 +197,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         }
                     }
                     "pwd" => {
-                        match ftp.pwd() {
+                        match ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| ftp.pwd()) {
                             Ok(path) => println!("{}", path),
                             Err(e) => eprintln!("{}", format!("Error getting current directory: {}", e).red()),
                         }
@@ -178,7 +219,8 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                 }
                             }
                         };
-                        match ftp.cwd(&parts[1]) {
+                        let target_dir = parts[1].to_string();
+                        match ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| ftp.cwd(&target_dir)) {
                             Ok(_) => {
                                 // Update current directory
                                 current_dir = ftp.pwd().unwrap_or_else(|_| current_dir.clone());
@@ -191,8 +233,9 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                     }
                     "mkdir" => {
                         validate_args!(parts, 2, "Usage: mkdir <directory>");
-                        match ftp.mkdir(&parts[1]) {
-                            Ok(_) => println!("{}", format!("Created directory {}", parts[1]).green()),
+                        let dir_name = parts[1].to_string();
+                        match ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| ftp.mkdir(&dir_name)) {
+                            Ok(_) => println!("{}", format!("Created directory {}", dir_name).green()),
                             Err(e) => eprintln!("{}", format!("Error creating directory: {}", e).red()),
                         }
                     }
@@ -203,8 +246,9 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         let force = parts.get(2).map(|s| s.as_str()) == Some("-f");
 
                         if force || confirm(&format!("Remove directory '{}'?", parts[1])) {
-                            match ftp.rmdir(&parts[1]) {
-                                Ok(_) => println!("{}", format!("Removed directory {}", parts[1]).green()),
+                            let dir_name = parts[1].to_string();
+                            match ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| ftp.rmdir(&dir_name)) {
+                                Ok(_) => println!("{}", format!("Removed directory {}", dir_name).green()),
                                 Err(e) => eprintln!("{}", format!("Error removing directory: {}", e).red()),
                             }
                         } else {
@@ -556,7 +600,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         let background = parts.len() > 2 && parts[2] == "&";
 
                         // Get list of files from current directory
-                        match ftp.list(None) {
+                        match ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| ftp.list(None)) {
                             Ok(files) => {
                                 // Parse filenames from LIST output
                                 let filenames: Vec<String> = files.iter()
@@ -1064,8 +1108,9 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         let force = parts.get(2).map(|s| s.as_str()) == Some("-f");
 
                         if force || confirm(&format!("Delete '{}'?", parts[1])) {
-                            match ftp.rm(&parts[1]) {
-                                Ok(_) => println!("{}", format!("Deleted {}", parts[1]).green()),
+                            let file_name = parts[1].to_string();
+                            match ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| ftp.rm(&file_name)) {
+                                Ok(_) => println!("{}", format!("Deleted {}", file_name).green()),
                                 Err(e) => eprintln!("{}", format!("Error deleting file: {}", e).red()),
                             }
                         } else {
@@ -1074,8 +1119,10 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                     }
                     "rename" | "mv" => {
                         validate_args!(parts, 3, "Usage: rename <old_name> <new_name>");
-                        match ftp.rename(&parts[1], &parts[2]) {
-                            Ok(_) => println!("{}", format!("Renamed {} to {}", parts[1], parts[2]).green()),
+                        let old_name = parts[1].to_string();
+                        let new_name = parts[2].to_string();
+                        match ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| ftp.rename(&old_name, &new_name)) {
+                            Ok(_) => println!("{}", format!("Renamed {} to {}", old_name, new_name).green()),
                             Err(e) => eprintln!("{}", format!("Error renaming file: {}", e).red()),
                         }
                     }
