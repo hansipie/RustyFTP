@@ -699,38 +699,60 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                                 println!();
                                                 println!("{}", "Moving batch transfer to background...".yellow());
 
-                                                // Prepare remaining files for background transfer
-                                                let mut batch_files = Vec::new();
-                                                for remaining_file in matching_files.iter().skip(file_idx) {
-                                                    let size = ftp.size(remaining_file).ok().map(|s| s as u64).unwrap_or(0);
-                                                    batch_files.push(BatchFileInfo::new(
-                                                        remaining_file.clone(),
-                                                        remaining_file.clone(),
-                                                        remaining_file.clone(),
-                                                        size,
-                                                    ));
+                                                // First, reconnect to restore clean connection state for main client
+                                                println!("{}", "Reconnecting main connection...".dimmed());
+                                                match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
+                                                    Ok(new_ftp) => {
+                                                        // Store old connection temporarily
+                                                        let old_ftp = ftp;
+                                                        ftp = new_ftp;
+                                                        
+                                                        // Restore working directory
+                                                        if let Err(e) = ftp.cwd(&current_dir) {
+                                                            eprintln!("{}", format!("Warning: Could not restore directory {}: {}", current_dir, e).yellow());
+                                                        }
+
+                                                        // Now prepare remaining files using the NEW clean connection
+                                                        let mut batch_files = Vec::new();
+                                                        for remaining_file in matching_files.iter().skip(file_idx) {
+                                                            let size = ftp.size(remaining_file).ok().map(|s| s as u64).unwrap_or(0);
+                                                            batch_files.push(BatchFileInfo::new(
+                                                                remaining_file.clone(),
+                                                                remaining_file.clone(),
+                                                                remaining_file.clone(),
+                                                                size,
+                                                            ));
+                                                        }
+
+                                                        // Create and spawn batch transfer
+                                                        let task = transfer_manager.create_batch_transfer(
+                                                            pattern.to_string(),
+                                                            TransferDirection::Download,
+                                                            batch_files,
+                                                        );
+                                                        let task_id = task.lock().unwrap().id;
+
+                                                        background_ftp_batch_download(
+                                                            host_str.clone(),
+                                                            port,
+                                                            user_str.clone(),
+                                                            password_str.clone(),
+                                                            current_dir.clone(),
+                                                            task,
+                                                            Arc::clone(&transfer_manager),
+                                                        );
+
+                                                        println!("{}", format!("✓ Batch transfer #{} continues in background", task_id).green());
+                                                        println!("{}", "  Use 'jobs' to monitor progress".dimmed());
+                                                        
+                                                        // Explicitly drop old connection
+                                                        drop(old_ftp);
+                                                    }
+                                                    Err(e) => {
+                                                        eprintln!("{}", format!("✗ Failed to reconnect: {}", e).red());
+                                                        eprintln!("{}", "Connection may be unstable. Use 'quit' to exit.".yellow());
+                                                    }
                                                 }
-
-                                                // Create and spawn batch transfer
-                                                let task = transfer_manager.create_batch_transfer(
-                                                    pattern.to_string(),
-                                                    TransferDirection::Download,
-                                                    batch_files,
-                                                );
-                                                let task_id = task.lock().unwrap().id;
-
-                                                background_ftp_batch_download(
-                                                    host_str.clone(),
-                                                    port,
-                                                    user_str.clone(),
-                                                    password_str.clone(),
-                                                    current_dir.clone(),
-                                                    task,
-                                                    Arc::clone(&transfer_manager),
-                                                );
-
-                                                println!("{}", format!("✓ Batch transfer #{} continues in background", task_id).green());
-                                                println!("{}", "  Use 'jobs' to monitor progress".dimmed());
                                             } else {
                                                 eprintln!("{}", format!("✗ {}: {}", remote_file, e).red());
                                             }
@@ -938,43 +960,60 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                                         println!();
                                                         println!("{}", "Moving batch transfer to background...".yellow());
 
-                                                        // Prepare remaining files for background transfer
-                                                        let mut batch_files = Vec::new();
-                                                        for remaining_file in matching_files.iter().skip(file_idx) {
-                                                            let size = std::fs::metadata(remaining_file).ok().map(|m| m.len()).unwrap_or(0);
-                                                            let remote_name = std::path::Path::new(remaining_file)
-                                                                .file_name()
-                                                                .and_then(|n| n.to_str())
-                                                                .unwrap_or(remaining_file);
+                                                        // First, reconnect to restore clean connection state for main client
+                                                        println!("{}", "Reconnecting main connection...".dimmed());
+                                                        match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
+                                                            Ok(new_ftp) => {
+                                                                ftp = new_ftp;
+                                                                
+                                                                // Restore working directory
+                                                                if let Err(e) = ftp.cwd(&current_dir) {
+                                                                    eprintln!("{}", format!("Warning: Could not restore directory {}: {}", current_dir, e).yellow());
+                                                                }
 
-                                                            batch_files.push(BatchFileInfo::new(
-                                                                remaining_file.clone(),
-                                                                remote_name.to_string(),
-                                                                remaining_file.clone(),
-                                                                size,
-                                                            ));
+                                                                // Now prepare remaining files
+                                                                let mut batch_files = Vec::new();
+                                                                for remaining_file in matching_files.iter().skip(file_idx) {
+                                                                    let size = std::fs::metadata(remaining_file).ok().map(|m| m.len()).unwrap_or(0);
+                                                                    let remote_name = std::path::Path::new(remaining_file)
+                                                                        .file_name()
+                                                                        .and_then(|n| n.to_str())
+                                                                        .unwrap_or(remaining_file);
+
+                                                                    batch_files.push(BatchFileInfo::new(
+                                                                        remaining_file.clone(),
+                                                                        remote_name.to_string(),
+                                                                        remaining_file.clone(),
+                                                                        size,
+                                                                    ));
+                                                                }
+
+                                                                // Create and spawn batch transfer
+                                                                let task = transfer_manager.create_batch_transfer(
+                                                                    pattern.to_string(),
+                                                                    TransferDirection::Upload,
+                                                                    batch_files,
+                                                                );
+                                                                let task_id = task.lock().unwrap().id;
+
+                                                                background_ftp_batch_upload(
+                                                                    host_str.clone(),
+                                                                    port,
+                                                                    user_str.clone(),
+                                                                    password_str.clone(),
+                                                                    current_dir.clone(),
+                                                                    task,
+                                                                    Arc::clone(&transfer_manager),
+                                                                );
+
+                                                                println!("{}", format!("✓ Batch transfer #{} continues in background", task_id).green());
+                                                                println!("{}", "  Use 'jobs' to monitor progress".dimmed());
+                                                            }
+                                                            Err(e) => {
+                                                                eprintln!("{}", format!("✗ Failed to reconnect: {}", e).red());
+                                                                eprintln!("{}", "Connection may be unstable. Use 'quit' to exit.".yellow());
+                                                            }
                                                         }
-
-                                                        // Create and spawn batch transfer
-                                                        let task = transfer_manager.create_batch_transfer(
-                                                            pattern.to_string(),
-                                                            TransferDirection::Upload,
-                                                            batch_files,
-                                                        );
-                                                        let task_id = task.lock().unwrap().id;
-
-                                                        background_ftp_batch_upload(
-                                                            host_str.clone(),
-                                                            port,
-                                                            user_str.clone(),
-                                                            password_str.clone(),
-                                                            current_dir.clone(),
-                                                            task,
-                                                            Arc::clone(&transfer_manager),
-                                                        );
-
-                                                        println!("{}", format!("✓ Batch transfer #{} continues in background", task_id).green());
-                                                        println!("{}", "  Use 'jobs' to monitor progress".dimmed());
                                                     } else {
                                                         eprintln!("{}", format!("✗ {}: {}", local_file, e).red());
                                                     }
@@ -1078,8 +1117,12 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             continue;
                         }
                         if let Ok(id) = parts[1].parse::<usize>() {
-                            if transfer_manager.cancel_transfer(id) {
-                                println!("{}", format!("Cancelled transfer #{}", id).yellow());
+                            let cancelled_individual = transfer_manager.cancel_transfer(id);
+                            let cancelled_batch = transfer_manager.cancel_batch_transfer(id);
+                            
+                            if cancelled_individual || cancelled_batch {
+                                let transfer_type = if cancelled_batch { "batch transfer" } else { "transfer" };
+                                println!("{}", format!("Cancelled {} #{}", transfer_type, id).yellow());
                             } else {
                                 eprintln!("{}", format!("Transfer #{} not found or already completed", id).red());
                             }
@@ -1088,8 +1131,16 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         }
                     }
                     "clear-jobs" => {
-                        let count = transfer_manager.clear_completed();
-                        println!("{}", format!("Cleared {} completed transfers from history", count).green());
+                        let count_individual = transfer_manager.clear_completed();
+                        let count_batch = transfer_manager.clear_completed_batches();
+                        let total = count_individual + count_batch;
+                        
+                        if total > 0 {
+                            println!("{}", format!("Cleared {} completed transfer(s) from history ({} individual, {} batch)", 
+                                                 total, count_individual, count_batch).green());
+                        } else {
+                            println!("{}", "No completed transfers to clear".yellow());
+                        }
                     }
                     "save-connection" => {
                         use crate::bookmarks::{Connection, ConnectionsConfig, Protocol};

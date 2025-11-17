@@ -410,11 +410,13 @@ pub fn create_simple_progress_bar(file_name: &str, file_size: Option<u64>) -> Pr
 /// Print list of all transfers
 pub fn print_jobs(manager: &TransferManager) {
     let transfers = manager.list_all_transfers();
-    let total_transfers = transfers.len();
+    let batch_transfers = manager.list_all_batch_transfers();
+    let total_transfers = transfers.len() + batch_transfers.len();
 
-    if transfers.is_empty() {
+    if total_transfers == 0 {
         println!("{}", "No transfers found".yellow());
         println!("  {} Use 'get <file> &' or 'put <file> &' to start background transfers", "Tip:".cyan());
+        println!("  {} Use 'mget <pattern> &' or 'mput <pattern> &' for batch transfers", "Tip:".cyan());
         return;
     }
 
@@ -426,6 +428,7 @@ pub fn print_jobs(manager: &TransferManager) {
     );
     println!("{}", "─".repeat(100).dimmed());
 
+    // Display individual transfers
     for transfer_arc in &transfers {
         let transfer = transfer_arc.lock().unwrap();
         let progress = transfer.get_progress();
@@ -472,17 +475,68 @@ pub fn print_jobs(manager: &TransferManager) {
         }
     }
 
+    // Display batch transfers
+    for batch_arc in &batch_transfers {
+        let batch = batch_arc.lock().unwrap();
+        let status = batch.get_status();
+        let progress = batch.get_global_progress();
+
+        let progress_bar = if progress.total_bytes > 0 {
+            let percent = progress.percent();
+            let filled = (percent as usize) / 5; // 20 chars max
+            let empty = 20 - filled;
+            format!(
+                "[{}{}] {}%",
+                "█".repeat(filled),
+                "░".repeat(empty),
+                percent
+            )
+        } else {
+            "[unknown]".to_string()
+        };
+
+        let speed_str = match status {
+            crate::transfer_manager::TransferStatus::Running => {
+                format_speed(progress.speed())
+            }
+            _ => "-".to_string(),
+        };
+
+        let file_display = format!("{} ({}/{})",
+            batch.pattern,
+            batch.completed_count(),
+            batch.files.len()
+        );
+
+        println!(
+            "{:<4} {:<12} {:<10} {:<30} {:<15} {:<10} {:<12}",
+            batch.id,
+            status.to_string(),
+            format!("Batch {}", batch.direction),
+            if file_display.len() > 30 {
+                format!("{}...", &file_display[..27])
+            } else {
+                file_display
+            },
+            format_bytes(progress.total_bytes),
+            progress_bar,
+            speed_str,
+        );
+    }
+
     println!("{}", "─".repeat(100).dimmed());
     println!(
-        "  {} Active: {} | Total: {} | Use 'jobs <id>' for details | 'cancel <id>' to cancel",
+        "  {} Active: {} (+ {} batch) | Total: {} | Use 'jobs <id>' for details | 'cancel <id>' to cancel",
         "Summary:".cyan(),
         manager.active_count(),
+        manager.active_batch_count(),
         total_transfers
     );
 }
 
 /// Print detailed information about a specific transfer
 pub fn print_job_details(manager: &TransferManager, id: usize) {
+    // Try to find as individual transfer first
     if let Some(transfer_arc) = manager.get_transfer(id) {
         let transfer = transfer_arc.lock().unwrap();
         let progress = transfer.get_progress();
@@ -554,7 +608,112 @@ pub fn print_job_details(manager: &TransferManager, id: usize) {
         }
 
         println!("{}", "═".repeat(60).dimmed());
-    } else {
-        eprintln!("{}", format!("Transfer #{} not found", id).red());
+        return;
     }
+
+    // Try to find as batch transfer
+    if let Some(batch_arc) = manager.get_batch_transfer(id) {
+        let batch = batch_arc.lock().unwrap();
+        let status = batch.get_status();
+        let progress = batch.get_global_progress();
+
+        println!("{}", format!("Batch Transfer #{}", id).bright_cyan());
+        println!("{}", "═".repeat(60).dimmed());
+        println!("  {}: {}", "Pattern".bright_white(), batch.pattern);
+        println!("  {}: {}", "Direction".bright_white(), batch.direction);
+        println!("  {}: {}", "Status".bright_white(), status);
+        println!("  {}: {} total", "Files".bright_white(), batch.files.len());
+        println!("  {}: {} completed, {} failed", 
+                 "Progress".bright_white(), 
+                 batch.completed_count().to_string().green(),
+                 batch.failed_count().to_string().red());
+        println!("{}", "─".repeat(60).dimmed());
+
+        if progress.total_bytes > 0 {
+            println!(
+                "  {}: {} / {} ({}%)",
+                "Total Size".bright_white(),
+                format_bytes(progress.bytes_transferred),
+                format_bytes(progress.total_bytes),
+                progress.percent()
+            );
+
+            let progress_bar = {
+                let percent = progress.percent();
+                let filled = (percent as usize * 40) / 100;
+                let empty = 40 - filled;
+                format!(
+                    "[{}{}] {}%",
+                    "█".repeat(filled).cyan(),
+                    "░".repeat(empty).dimmed(),
+                    percent
+                )
+            };
+            println!("  {}", progress_bar);
+        }
+
+        if matches!(status, crate::transfer_manager::TransferStatus::Running) {
+            println!("  {}: {}", "Speed".bright_white(), format_speed(progress.speed()));
+            if let Some(eta) = progress.eta() {
+                println!("  {}: {}", "ETA".bright_white(), format_duration(eta));
+            }
+        }
+
+        println!("{}", "─".repeat(60).dimmed());
+        println!("  {}: {}", "Started".bright_white(), {
+            use std::time::UNIX_EPOCH;
+            let duration = batch.started_at.duration_since(UNIX_EPOCH).unwrap();
+            let secs = duration.as_secs();
+            format!("{}", chrono::DateTime::from_timestamp(secs as i64, 0).unwrap().format("%Y-%m-%d %H:%M:%S"))
+        });
+
+        if let Some(completed) = batch.completed_at {
+            println!("  {}: {}", "Completed".bright_white(), {
+                use std::time::UNIX_EPOCH;
+                let duration = completed.duration_since(UNIX_EPOCH).unwrap();
+                let secs = duration.as_secs();
+                format!("{}", chrono::DateTime::from_timestamp(secs as i64, 0).unwrap().format("%Y-%m-%d %H:%M:%S"))
+            });
+        }
+
+        println!("  {}: {}", "Duration".bright_white(), format_duration(batch.duration()));
+
+        println!("{}", "─".repeat(60).dimmed());
+        println!("  {}", "Files:".bright_white());
+        for (idx, file) in batch.files.iter().enumerate() {
+            let status_icon = match file.status {
+                crate::transfer_manager::FileStatus::Completed => "✓".green().to_string(),
+                crate::transfer_manager::FileStatus::Failed => "✗".red().to_string(),
+                crate::transfer_manager::FileStatus::InProgress => "⋯".cyan().to_string(),
+                crate::transfer_manager::FileStatus::Pending => "○".dimmed().to_string(),
+            };
+            
+            print!("    {} {} ", status_icon, file.filename);
+            
+            if file.total_bytes > 0 {
+                if file.status == crate::transfer_manager::FileStatus::InProgress {
+                    print!("({} - {}%)", format_bytes(file.total_bytes).dimmed(), file.percent());
+                } else {
+                    print!("({})", format_bytes(file.total_bytes).dimmed());
+                }
+            }
+            
+            if let Some(ref error) = file.error_message {
+                print!(" - {}: {}", "Error".red(), error);
+            }
+            
+            println!();
+            
+            // Limit display to first 20 files if there are many
+            if idx == 19 && batch.files.len() > 20 {
+                println!("    {} ... and {} more files", "⋮".dimmed(), batch.files.len() - 20);
+                break;
+            }
+        }
+
+        println!("{}", "═".repeat(60).dimmed());
+        return;
+    }
+
+    eprintln!("{}", format!("Transfer #{} not found", id).red());
 }

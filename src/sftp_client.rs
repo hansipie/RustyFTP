@@ -29,6 +29,27 @@ fn resolve_path(current_dir: &str, path: &str) -> String {
     }
 }
 
+/// Reconnect to SFTP server (used after transfer interruption)
+fn reconnect_sftp(host: &str, port: u16, user: &str, password: &str) -> Result<(Session, ssh2::Sftp)> {
+    let tcp = TcpStream::connect(format!("{}:{}", host, port))
+        .context("Failed to reconnect to SSH server")?;
+    
+    let mut sess = Session::new().context("Failed to create SSH session")?;
+    sess.set_tcp_stream(tcp);
+    sess.handshake().context("Failed to perform SSH handshake")?;
+    
+    sess.userauth_password(user, password)
+        .context("Failed to authenticate")?;
+    
+    if !sess.authenticated() {
+        anyhow::bail!("Authentication failed");
+    }
+    
+    let sftp = sess.sftp().context("Failed to create SFTP session")?;
+    
+    Ok((sess, sftp))
+}
+
 pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Result<()> {
     println!("Connecting to {}:{} via SFTP...", host, port);
 
@@ -1110,8 +1131,12 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             continue;
                         }
                         if let Ok(id) = parts[1].parse::<usize>() {
-                            if transfer_manager.cancel_transfer(id) {
-                                println!("{}", format!("Cancelled transfer #{}", id).yellow());
+                            let cancelled_individual = transfer_manager.cancel_transfer(id);
+                            let cancelled_batch = transfer_manager.cancel_batch_transfer(id);
+                            
+                            if cancelled_individual || cancelled_batch {
+                                let transfer_type = if cancelled_batch { "batch transfer" } else { "transfer" };
+                                println!("{}", format!("Cancelled {} #{}", transfer_type, id).yellow());
                             } else {
                                 eprintln!("{}", format!("Transfer #{} not found or already completed", id).red());
                             }
@@ -1120,8 +1145,16 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "clear-jobs" => {
-                        let count = transfer_manager.clear_completed();
-                        println!("{}", format!("Cleared {} completed transfers from history", count).green());
+                        let count_individual = transfer_manager.clear_completed();
+                        let count_batch = transfer_manager.clear_completed_batches();
+                        let total = count_individual + count_batch;
+                        
+                        if total > 0 {
+                            println!("{}", format!("Cleared {} completed transfer(s) from history ({} individual, {} batch)", 
+                                                 total, count_individual, count_batch).green());
+                        } else {
+                            println!("{}", "No completed transfers to clear".yellow());
+                        }
                     }
                     "save-connection" => {
                         use crate::bookmarks::{Connection, ConnectionsConfig, Protocol};

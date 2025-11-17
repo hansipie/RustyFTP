@@ -304,7 +304,9 @@ pub fn background_ftp_batch_download(
                 }
                 Err(e) => {
                     task_lock.mark_failed();
-                    eprintln!("\n{}", format!("✗ Batch transfer #{} failed: {}", task_lock.id, e).red());
+                    if !e.to_string().contains("cancelled by user") {
+                        eprintln!("\n{}", format!("✗ Batch transfer #{} failed: {}", task_lock.id, e).red());
+                    }
                 }
             }
             task_lock.id
@@ -339,7 +341,9 @@ fn perform_ftp_batch_download(
     loop {
         // Check for cancellation
         if task.lock().unwrap().is_cancelled() {
-            break;
+            // Properly close FTP connection before exiting
+            let _ = ftp.quit();
+            return Err("Transfer cancelled by user".into());
         }
 
         // Get current file info
@@ -375,8 +379,15 @@ fn perform_ftp_batch_download(
                     task_lock.files[current_idx].bytes_transferred = bytes;
                 }
                 Err(e) => {
+                    let err_msg = format!("{}", e);
                     task_lock.files[current_idx].status = FileStatus::Failed;
-                    task_lock.files[current_idx].error_message = Some(format!("{}", e));
+                    task_lock.files[current_idx].error_message = Some(err_msg.clone());
+                    
+                    // If cancelled, stop processing and close connection properly
+                    if err_msg.contains("cancelled by user") {
+                        let _ = ftp.quit();
+                        return Err(e);
+                    }
                 }
             }
 
@@ -385,6 +396,8 @@ fn perform_ftp_batch_download(
         }
     }
 
+    // Close FTP connection properly
+    let _ = ftp.quit();
     Ok(())
 }
 
@@ -468,7 +481,9 @@ pub fn background_ftp_batch_upload(
                 }
                 Err(e) => {
                     task_lock.mark_failed();
-                    eprintln!("\n{}", format!("✗ Batch transfer #{} failed: {}", task_lock.id, e).red());
+                    if !e.to_string().contains("cancelled by user") {
+                        eprintln!("\n{}", format!("✗ Batch transfer #{} failed: {}", task_lock.id, e).red());
+                    }
                 }
             }
             task_lock.id
@@ -503,7 +518,9 @@ fn perform_ftp_batch_upload(
     loop {
         // Check for cancellation
         if task.lock().unwrap().is_cancelled() {
-            break;
+            // Properly close FTP connection before exiting
+            let _ = ftp.quit();
+            return Err("Transfer cancelled by user".into());
         }
 
         // Get current file info
@@ -539,8 +556,15 @@ fn perform_ftp_batch_upload(
                     task_lock.files[current_idx].bytes_transferred = bytes;
                 }
                 Err(e) => {
+                    let err_msg = format!("{}", e);
                     task_lock.files[current_idx].status = FileStatus::Failed;
-                    task_lock.files[current_idx].error_message = Some(format!("{}", e));
+                    task_lock.files[current_idx].error_message = Some(err_msg.clone());
+                    
+                    // If cancelled, stop processing and close connection properly
+                    if err_msg.contains("cancelled by user") {
+                        let _ = ftp.quit();
+                        return Err(e);
+                    }
                 }
             }
 
@@ -549,6 +573,8 @@ fn perform_ftp_batch_upload(
         }
     }
 
+    // Close FTP connection properly
+    let _ = ftp.quit();
     Ok(())
 }
 
