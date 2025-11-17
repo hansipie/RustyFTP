@@ -84,10 +84,10 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 - [x] Afficher résumé des fichiers transférés
 - [x] Gestion des erreurs individuelles sans bloquer les autres
 - [x] Barre de progression pour chaque fichier
-- [ ] Récursion dans sous-dossiers (future enhancement)
+- [x] Récursion dans sous-dossiers avec option `-r`
 
 **Crate utilisée :** `glob` 0.3
-**Implémenté :** Module `pattern.rs` avec matching de patterns personnalisé (* et ?). Commandes `mget` et `mput` dans FTP et SFTP. Liste les fichiers matchant le pattern, affiche une barre de progression pour chaque fichier, et un résumé final (X succeeded, Y failed). Pour `mget`, utilise le pattern matching custom sur les fichiers distants. Pour `mput`, utilise la crate `glob` pour les fichiers locaux.
+**Implémenté :** Module `pattern.rs` avec matching de patterns personnalisé (* et ?). Commandes `mget` et `mput` dans FTP et SFTP. Liste les fichiers matchant le pattern, affiche une barre de progression pour chaque fichier, et un résumé final (X succeeded, Y failed). Pour `mget`, utilise le pattern matching custom sur les fichiers distants. Pour `mput`, utilise la crate `glob` pour les fichiers locaux. **Nouveau** : Option `-r` pour `mput` permettant d'uploader récursivement tous les fichiers matchant le pattern dans les sous-répertoires tout en préservant la structure de répertoires sur le serveur distant. Création automatique des répertoires parents sur le serveur.
 
 ---
 

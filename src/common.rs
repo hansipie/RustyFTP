@@ -822,3 +822,66 @@ pub fn print_job_details(manager: &TransferManager, id: usize) {
 
     eprintln!("{}", format!("Transfer #{} not found", id).red());
 }
+
+/// Recursively collect local files matching a pattern
+/// Returns a list of (relative_path, full_path) tuples
+pub fn collect_local_files_recursive(base_dir: &str, pattern: &str) -> Result<Vec<(String, String)>, String> {
+    use crate::pattern::filter_by_pattern;
+    use std::path::Path;
+
+    let mut results = Vec::new();
+    let base_path = Path::new(base_dir);
+
+    if !base_path.exists() {
+        return Err(format!("Directory does not exist: {}", base_dir));
+    }
+
+    fn visit_dirs(dir: &Path, base: &Path, pattern: &str, results: &mut Vec<(String, String)>) -> Result<(), String> {
+        use crate::pattern::filter_by_pattern;
+
+        if !dir.is_dir() {
+            return Ok(());
+        }
+
+        let entries = std::fs::read_dir(dir)
+            .map_err(|e| format!("Failed to read directory {}: {}", dir.display(), e))?;
+
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("Failed to read entry: {}", e))?;
+            let path = entry.path();
+
+            if path.is_file() {
+                // Check if filename matches pattern
+                if let Some(filename) = path.file_name().and_then(|n| n.to_str()) {
+                    let matches = filter_by_pattern(&[filename.to_string()], pattern);
+                    if !matches.is_empty() {
+                        // Calculate relative path from base
+                        let relative_path = path.strip_prefix(base)
+                            .unwrap_or(&path)
+                            .to_string_lossy()
+                            .to_string();
+                        let full_path = path.to_string_lossy().to_string();
+                        results.push((relative_path, full_path));
+                    }
+                }
+            } else if path.is_dir() {
+                // Recursively visit subdirectories
+                visit_dirs(&path, base, pattern, results)?;
+            }
+        }
+
+        Ok(())
+    }
+
+    visit_dirs(base_path, base_path, pattern, &mut results)?;
+    Ok(results)
+}
+
+/// Structure to hold information about a remote file or directory
+#[derive(Debug, Clone)]
+pub struct RemoteFileInfo {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+}

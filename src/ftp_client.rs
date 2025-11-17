@@ -855,267 +855,360 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         use glob::glob;
                         use crate::transfer_manager::{BatchFileInfo, TransferDirection};
                         use crate::ftp_transfer::background_ftp_batch_upload;
+                        use crate::common::collect_local_files_recursive;
 
                         if parts.len() < 2 {
-                            eprintln!("{}", "Usage: mput <pattern> [&]".red());
-                            eprintln!("  Example: mput *.txt");
-                            eprintln!("  Example: mput *.pdf & (background mode)");
+                            eprintln!("{}", "Usage: mput [-r] <pattern> [&]".red());
+                            eprintln!("  Options:");
+                            eprintln!("    -r  Recursive - include files in subdirectories");
+                            eprintln!("  Examples:");
+                            eprintln!("    mput *.txt");
+                            eprintln!("    mput -r *.pdf");
+                            eprintln!("    mput -r *.jpg & (background mode)");
                             continue;
                         }
 
-                        let pattern = &parts[1];
-                        let background = parts.len() > 2 && parts[2] == "&";
+                        // Parse options
+                        let mut recursive = false;
+                        let mut pattern_idx = 1;
+                        let mut background_idx = None;
 
-                        // Use glob to find matching local files
-                        match glob(pattern) {
-                            Ok(paths) => {
-                                let matching_files: Vec<String> = paths
+                        for (i, part) in parts.iter().enumerate().skip(1) {
+                            if part == "-r" {
+                                recursive = true;
+                                pattern_idx = i + 1;
+                            } else if part == "&" {
+                                background_idx = Some(i);
+                            }
+                        }
+
+                        if pattern_idx >= parts.len() {
+                            eprintln!("{}", "Error: Pattern required after -r".red());
+                            continue;
+                        }
+
+                        let pattern = &parts[pattern_idx];
+                        let background = background_idx.is_some();
+
+                        // Collect matching files
+                        let matching_files: Vec<(String, String)> = if recursive {
+                            // Recursive mode: search in current directory and subdirectories
+                            let current_local_dir = std::env::current_dir()
+                                .unwrap_or_else(|_| std::path::PathBuf::from("."));
+
+                            match collect_local_files_recursive(current_local_dir.to_str().unwrap_or("."), pattern) {
+                                Ok(files) => files,
+                                Err(e) => {
+                                    eprintln!("{}", format!("Error collecting files: {}", e).red());
+                                    continue;
+                                }
+                            }
+                        } else {
+                            // Non-recursive mode: use glob (current directory only)
+                            match glob(pattern) {
+                                Ok(paths) => paths
                                     .filter_map(|entry| {
                                         entry.ok().and_then(|path| {
-                                            path.to_str().map(|s| s.to_string())
+                                            if path.is_file() {
+                                                let full_path = path.to_string_lossy().to_string();
+                                                let filename = path.file_name()
+                                                    .and_then(|n| n.to_str())
+                                                    .unwrap_or(&full_path)
+                                                    .to_string();
+                                                Some((filename, full_path))
+                                            } else {
+                                                None
+                                            }
                                         })
                                     })
-                                    .collect();
-
-                                if matching_files.is_empty() {
-                                    println!("{}", format!("No files matching pattern '{}'", pattern).yellow());
+                                    .collect(),
+                                Err(e) => {
+                                    eprintln!("{}", format!("Invalid pattern: {}", e).red());
                                     continue;
                                 }
+                            }
+                        };
 
-                                println!("{}", format!("Found {} file(s) matching '{}':", matching_files.len(), pattern).cyan());
-                                for file in &matching_files {
-                                    println!("  - {}", file);
-                                }
-                                println!();
+                        if matching_files.is_empty() {
+                            println!("{}", format!("No files matching pattern '{}'", pattern).yellow());
+                            continue;
+                        }
 
-                                // Handle background mode
-                                if background {
-                                    // Prepare file info for batch transfer
-                                    let mut batch_files = Vec::new();
-                                    for local_file in &matching_files {
-                                        let file_size = std::fs::metadata(local_file).ok().map(|m| m.len()).unwrap_or(0);
-                                        let remote_file = std::path::Path::new(local_file)
-                                            .file_name()
-                                            .and_then(|n| n.to_str())
-                                            .unwrap_or(local_file);
+                        println!("{}", format!("Found {} file(s) matching '{}':", matching_files.len(), pattern).cyan());
+                        for (rel_path, _full_path) in &matching_files {
+                            println!("  - {}", rel_path);
+                        }
+                        if recursive {
+                            println!("{}", "  (recursive mode - includes subdirectories)".dimmed());
+                        }
+                        println!();
 
-                                        batch_files.push(BatchFileInfo::new(
-                                            local_file.clone(),  // filename (display)
-                                            remote_file.to_string(),  // remote_path
-                                            local_file.clone(),  // local_path
-                                            file_size,
-                                        ));
-                                    }
+                        // Handle background mode
+                        if background {
+                            // Prepare file info for batch transfer
+                            let mut batch_files = Vec::new();
+                            for (rel_path, full_path) in &matching_files {
+                                let file_size = std::fs::metadata(full_path).ok().map(|m| m.len()).unwrap_or(0);
 
-                                    // Create batch transfer task
-                                    let task = transfer_manager.create_batch_transfer(
-                                        pattern.to_string(),
-                                        TransferDirection::Upload,
-                                        batch_files,
-                                    );
-
-                                    let task_id = task.lock().unwrap().id;
-
-                                    // Spawn background transfer
-                                    background_ftp_batch_upload(
-                                        host_str.clone(),
-                                        port,
-                                        user_str.clone(),
-                                        password_str.clone(),
-                                        current_dir.clone(),
-                                        task,
-                                        Arc::clone(&transfer_manager),
-                                    );
-
-                                    println!("{}", format!("✓ Batch transfer #{} started in background for pattern '{}'", task_id, pattern).green());
-                                    println!("{}", "  Use 'jobs' to monitor progress, 'cancel <id>' to cancel".dimmed());
-                                    continue;
-                                }
-
-                                // Upload each file
-                                let mut success_count = 0;
-                                let mut error_count = 0;
-                                let mut cancelled = false;
-                                let mut backgrounded = false;
-                                let background_flag = Arc::new(AtomicBool::new(false));
-
-                                for (file_idx, local_file) in matching_files.iter().enumerate() {
-                                    if cancelled || backgrounded {
-                                        if cancelled {
-                                            println!("{}", format!("Skipped remaining files due to cancellation").yellow());
-                                        }
-                                        break;
-                                    }
-
-                                    // Extract just the filename (not the full path) for remote
-                                    let remote_file = std::path::Path::new(local_file)
+                                // For recursive mode, preserve directory structure in remote path
+                                let remote_path = if recursive {
+                                    rel_path.clone()
+                                } else {
+                                    std::path::Path::new(full_path)
                                         .file_name()
                                         .and_then(|n| n.to_str())
-                                        .unwrap_or(local_file);
+                                        .unwrap_or(rel_path)
+                                        .to_string()
+                                };
 
-                                    println!("{}", format!("Uploading {}...", local_file).cyan());
+                                batch_files.push(BatchFileInfo::new(
+                                    rel_path.clone(),     // filename (display)
+                                    remote_path,          // remote_path
+                                    full_path.clone(),    // local_path
+                                    file_size,
+                                ));
+                            }
 
-                                    match std::fs::File::open(local_file) {
-                                        Ok(file) => {
-                                            let file_size = file.metadata().ok().map(|m| m.len());
-                                            let pb = create_simple_progress_bar(local_file, file_size);
+                            // Create batch transfer task
+                            let task = transfer_manager.create_batch_transfer(
+                                pattern.to_string(),
+                                TransferDirection::Upload,
+                                batch_files,
+                            );
 
-                                            struct ProgressReader {
-                                                inner: std::fs::File,
-                                                pb: ProgressBar,
-                                                cancelled: std::sync::Arc<std::sync::Mutex<bool>>,
-                                                backgrounded: std::sync::Arc<AtomicBool>,
-                                            }
+                            let task_id = task.lock().unwrap().id;
 
-                                            impl Read for ProgressReader {
-                                                fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                                                    // Check for cancellation or background
-                                                    match check_key_action() {
-                                                        KeyAction::Cancel => {
-                                                            self.pb.abandon_with_message("Cancelled");
-                                                            if let Ok(mut c) = self.cancelled.lock() {
-                                                                *c = true;
-                                                            }
-                                                            return Err(std::io::Error::new(
-                                                                std::io::ErrorKind::Interrupted,
-                                                                "Transfer cancelled by user"
-                                                            ));
-                                                        }
-                                                        KeyAction::Background => {
-                                                            self.pb.abandon_with_message("Moving to background...");
-                                                            self.backgrounded.store(true, Ordering::Relaxed);
-                                                            return Err(std::io::Error::new(
-                                                                std::io::ErrorKind::Interrupted,
-                                                                "Moving to background"
-                                                            ));
-                                                        }
-                                                        KeyAction::None => {}
+                            // Spawn background transfer
+                            background_ftp_batch_upload(
+                                host_str.clone(),
+                                port,
+                                user_str.clone(),
+                                password_str.clone(),
+                                current_dir.clone(),
+                                task,
+                                Arc::clone(&transfer_manager),
+                            );
+
+                            println!("{}", format!("✓ Batch transfer #{} started in background for pattern '{}'", task_id, pattern).green());
+                            println!("{}", "  Use 'jobs' to monitor progress, 'cancel <id>' to cancel".dimmed());
+                            continue;
+                        }
+
+                        // Upload each file
+                        let mut success_count = 0;
+                        let mut error_count = 0;
+                        let mut cancelled = false;
+                        let mut backgrounded = false;
+                        let background_flag = Arc::new(AtomicBool::new(false));
+
+                        for (file_idx, (rel_path, full_path)) in matching_files.iter().enumerate() {
+                            if cancelled || backgrounded {
+                                if cancelled {
+                                    println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                }
+                                break;
+                            }
+
+                            // For recursive mode, preserve directory structure, otherwise just use filename
+                            let remote_file = if recursive {
+                                rel_path.as_str()
+                            } else {
+                                std::path::Path::new(full_path)
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or(rel_path)
+                            };
+
+                            println!("{}", format!("Uploading {}...", rel_path).cyan());
+
+                            // Create parent directories on remote if needed (for recursive mode)
+                            if recursive {
+                                if let Some(parent) = std::path::Path::new(remote_file).parent() {
+                                    let parent_str = parent.to_string_lossy();
+                                    if !parent_str.is_empty() && parent_str != "." {
+                                        // Try to create parent directories recursively
+                                        let _ = ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| {
+                                            // Split path and create each directory
+                                            let mut current_path = String::new();
+                                            for component in parent_str.split(&['/', '\\'][..]) {
+                                                if !component.is_empty() {
+                                                    if !current_path.is_empty() {
+                                                        current_path.push('/');
                                                     }
-
-                                                    let n = self.inner.read(buf)?;
-                                                    self.pb.inc(n as u64);
-                                                    Ok(n)
+                                                    current_path.push_str(component);
+                                                    // Try to create directory (ignore errors if it already exists)
+                                                    let _ = ftp.mkdir(&current_path);
                                                 }
                                             }
+                                            Ok(())
+                                        });
+                                    }
+                                }
+                            }
 
-                                            let cancelled_flag = std::sync::Arc::new(std::sync::Mutex::new(false));
-                                            let mut reader = ProgressReader {
-                                                inner: file,
-                                                pb: pb.clone(),
-                                                cancelled: cancelled_flag.clone(),
-                                                backgrounded: Arc::clone(&background_flag),
-                                            };
+                            match std::fs::File::open(full_path) {
+                                Ok(file) => {
+                                    let file_size = file.metadata().ok().map(|m| m.len());
+                                    let pb = create_simple_progress_bar(rel_path, file_size);
 
-                                            match ftp.put_file(remote_file, &mut reader) {
-                                                Ok(_) => {
-                                                    pb.finish_with_message(format!("Uploaded {}", local_file));
-                                                    println!("{}", format!("✓ {}", local_file).green());
-                                                    success_count += 1;
-                                                }
-                                                Err(e) => {
-                                                    if e.to_string().contains("cancelled by user") {
-                                                        eprintln!("{}", format!("✗ {}: Cancelled", local_file).yellow());
-                                                        cancelled = true;
-                                                    } else if e.to_string().contains("Moving to background") {
-                                                        backgrounded = true;
-                                                        println!();
-                                                        println!("{}", "Moving batch transfer to background...".yellow());
+                                    struct ProgressReader {
+                                        inner: std::fs::File,
+                                        pb: ProgressBar,
+                                        cancelled: std::sync::Arc<std::sync::Mutex<bool>>,
+                                        backgrounded: std::sync::Arc<AtomicBool>,
+                                    }
 
-                                                        // First, reconnect to restore clean connection state for main client
-                                                        println!("{}", "Reconnecting main connection...".dimmed());
-                                                        match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
-                                                            Ok(new_ftp) => {
-                                                                ftp = new_ftp;
-                                                                
-                                                                // Restore working directory
-                                                                if let Err(e) = ftp.cwd(&current_dir) {
-                                                                    eprintln!("{}", format!("Warning: Could not restore directory {}: {}", current_dir, e).yellow());
-                                                                }
-
-                                                                // Now prepare remaining files
-                                                                let mut batch_files = Vec::new();
-                                                                for remaining_file in matching_files.iter().skip(file_idx) {
-                                                                    let size = std::fs::metadata(remaining_file).ok().map(|m| m.len()).unwrap_or(0);
-                                                                    let remote_name = std::path::Path::new(remaining_file)
-                                                                        .file_name()
-                                                                        .and_then(|n| n.to_str())
-                                                                        .unwrap_or(remaining_file);
-
-                                                                    batch_files.push(BatchFileInfo::new(
-                                                                        remaining_file.clone(),
-                                                                        remote_name.to_string(),
-                                                                        remaining_file.clone(),
-                                                                        size,
-                                                                    ));
-                                                                }
-
-                                                                // Create and spawn batch transfer
-                                                                let task = transfer_manager.create_batch_transfer(
-                                                                    pattern.to_string(),
-                                                                    TransferDirection::Upload,
-                                                                    batch_files,
-                                                                );
-                                                                let task_id = task.lock().unwrap().id;
-
-                                                                background_ftp_batch_upload(
-                                                                    host_str.clone(),
-                                                                    port,
-                                                                    user_str.clone(),
-                                                                    password_str.clone(),
-                                                                    current_dir.clone(),
-                                                                    task,
-                                                                    Arc::clone(&transfer_manager),
-                                                                );
-
-                                                                println!("{}", format!("✓ Batch transfer #{} continues in background", task_id).green());
-                                                                println!("{}", "  Use 'jobs' to monitor progress".dimmed());
-                                                            }
-                                                            Err(e) => {
-                                                                eprintln!("{}", format!("✗ Failed to reconnect: {}", e).red());
-                                                                eprintln!("{}", "Connection may be unstable. Use 'quit' to exit.".yellow());
-                                                            }
-                                                        }
-                                                    } else {
-                                                        eprintln!("{}", format!("✗ {}: {}", local_file, e).red());
+                                    impl Read for ProgressReader {
+                                        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                                            // Check for cancellation or background
+                                            match check_key_action() {
+                                                KeyAction::Cancel => {
+                                                    self.pb.abandon_with_message("Cancelled");
+                                                    if let Ok(mut c) = self.cancelled.lock() {
+                                                        *c = true;
                                                     }
-                                                    error_count += 1;
+                                                    return Err(std::io::Error::new(
+                                                        std::io::ErrorKind::Interrupted,
+                                                        "Transfer cancelled by user"
+                                                    ));
                                                 }
+                                                KeyAction::Background => {
+                                                    self.pb.abandon_with_message("Moving to background...");
+                                                    self.backgrounded.store(true, Ordering::Relaxed);
+                                                    return Err(std::io::Error::new(
+                                                        std::io::ErrorKind::Interrupted,
+                                                        "Moving to background"
+                                                    ));
+                                                }
+                                                KeyAction::None => {}
                                             }
+
+                                            let n = self.inner.read(buf)?;
+                                            self.pb.inc(n as u64);
+                                            Ok(n)
+                                        }
+                                    }
+
+                                    let cancelled_flag = std::sync::Arc::new(std::sync::Mutex::new(false));
+                                    let mut reader = ProgressReader {
+                                        inner: file,
+                                        pb: pb.clone(),
+                                        cancelled: cancelled_flag.clone(),
+                                        backgrounded: Arc::clone(&background_flag),
+                                    };
+
+                                    match ftp.put_file(remote_file, &mut reader) {
+                                        Ok(_) => {
+                                            pb.finish_with_message(format!("Uploaded {}", rel_path));
+                                            println!("{}", format!("✓ {}", rel_path).green());
+                                            success_count += 1;
                                         }
                                         Err(e) => {
-                                            eprintln!("{}", format!("✗ {}: {}", local_file, e).red());
+                                            if e.to_string().contains("cancelled by user") {
+                                                eprintln!("{}", format!("✗ {}: Cancelled", rel_path).yellow());
+                                                cancelled = true;
+                                            } else if e.to_string().contains("Moving to background") {
+                                                backgrounded = true;
+                                                println!();
+                                                println!("{}", "Moving batch transfer to background...".yellow());
+
+                                                // First, reconnect to restore clean connection state for main client
+                                                println!("{}", "Reconnecting main connection...".dimmed());
+                                                match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
+                                                    Ok(new_ftp) => {
+                                                        ftp = new_ftp;
+
+                                                        // Restore working directory
+                                                        if let Err(e) = ftp.cwd(&current_dir) {
+                                                            eprintln!("{}", format!("Warning: Could not restore directory {}: {}", current_dir, e).yellow());
+                                                        }
+
+                                                        // Now prepare remaining files
+                                                        let mut batch_files = Vec::new();
+                                                        for (remaining_rel, remaining_full) in matching_files.iter().skip(file_idx) {
+                                                            let size = std::fs::metadata(remaining_full).ok().map(|m| m.len()).unwrap_or(0);
+                                                            let remote_name = if recursive {
+                                                                remaining_rel.clone()
+                                                            } else {
+                                                                std::path::Path::new(remaining_full)
+                                                                    .file_name()
+                                                                    .and_then(|n| n.to_str())
+                                                                    .unwrap_or(remaining_rel)
+                                                                    .to_string()
+                                                            };
+
+                                                            batch_files.push(BatchFileInfo::new(
+                                                                remaining_rel.clone(),
+                                                                remote_name,
+                                                                remaining_full.clone(),
+                                                                size,
+                                                            ));
+                                                        }
+
+                                                        // Create and spawn batch transfer
+                                                        let task = transfer_manager.create_batch_transfer(
+                                                            pattern.to_string(),
+                                                            TransferDirection::Upload,
+                                                            batch_files,
+                                                        );
+                                                        let task_id = task.lock().unwrap().id;
+
+                                                        background_ftp_batch_upload(
+                                                            host_str.clone(),
+                                                            port,
+                                                            user_str.clone(),
+                                                            password_str.clone(),
+                                                            current_dir.clone(),
+                                                            task,
+                                                            Arc::clone(&transfer_manager),
+                                                        );
+
+                                                        println!("{}", format!("✓ Batch transfer #{} continues in background", task_id).green());
+                                                        println!("{}", "  Use 'jobs' to monitor progress".dimmed());
+                                                    }
+                                                    Err(e) => {
+                                                        eprintln!("{}", format!("✗ Failed to reconnect: {}", e).red());
+                                                        eprintln!("{}", "Connection may be unstable. Use 'quit' to exit.".yellow());
+                                                    }
+                                                }
+                                            } else {
+                                                eprintln!("{}", format!("✗ {}: {}", rel_path, e).red());
+                                            }
                                             error_count += 1;
                                         }
                                     }
                                 }
-
-                                // If transfer was cancelled, reconnect to restore connection state
-                                if cancelled {
-                                    println!();
-                                    println!("{}", "Reconnecting to restore connection...".yellow());
-                                    match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
-                                        Ok(new_ftp) => {
-                                            ftp = new_ftp;
-                                            // Restore working directory
-                                            if let Err(e) = ftp.cwd(&current_dir) {
-                                                eprintln!("{}", format!("Warning: Could not restore directory {}: {}", current_dir, e).yellow());
-                                            }
-                                            println!("{}", "Reconnected successfully.".green());
-                                        }
-                                        Err(e) => {
-                                            eprintln!("{}", format!("Error reconnecting: {}", e).red());
-                                            eprintln!("{}", "Connection may be unstable. Consider restarting.".yellow());
-                                        }
-                                    }
-                                }
-
-                                // Only show summary if not backgrounded
-                                if !backgrounded {
-                                    println!();
-                                    println!("{}", format!("Summary: {} succeeded, {} failed", success_count, error_count).bold());
+                                Err(e) => {
+                                    eprintln!("{}", format!("✗ {}: {}", rel_path, e).red());
+                                    error_count += 1;
                                 }
                             }
-                            Err(e) => eprintln!("{}", format!("Error reading pattern: {}", e).red()),
+                        }
+
+                        // If transfer was cancelled, reconnect to restore connection state
+                        if cancelled {
+                            println!();
+                            println!("{}", "Reconnecting to restore connection...".yellow());
+                            match reconnect_ftp(&host_str, port, &user_str, &password_str, secure) {
+                                Ok(new_ftp) => {
+                                    ftp = new_ftp;
+                                    // Restore working directory
+                                    if let Err(e) = ftp.cwd(&current_dir) {
+                                        eprintln!("{}", format!("Warning: Could not restore directory {}: {}", current_dir, e).yellow());
+                                    }
+                                    println!("{}", "Reconnected successfully.".green());
+                                }
+                                Err(e) => {
+                                    eprintln!("{}", format!("Error reconnecting: {}", e).red());
+                                    eprintln!("{}", "Connection may be unstable. Consider restarting.".yellow());
+                                }
+                            }
+                        }
+
+                        // Only show summary if not backgrounded
+                        if !backgrounded {
+                            println!();
+                            println!("{}", format!("Summary: {} succeeded, {} failed", success_count, error_count).bold());
                         }
                     }
                     "delete" | "rm" => {
