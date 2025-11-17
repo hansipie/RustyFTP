@@ -8,6 +8,7 @@ use std::net::TcpStream;
 use std::path::Path;
 use std::io::{Read, Write};
 
+use crate::banner::{print_banner, format_status_line, print_separator};
 use crate::common::{
     CommandCompleter, format_prompt, get_history_path, KeyAction, check_key_action,
     execute_lcd, execute_lpwd, execute_lls, print_sftp_help, print_jobs, print_job_details,
@@ -100,6 +101,9 @@ macro_rules! sftp_retry {
 }
 
 pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Result<()> {
+    // Display banner
+    print_banner("SFTP", env!("CARGO_PKG_VERSION"));
+
     println!("Connecting to {}:{} via SFTP...", host, port);
 
     let tcp = TcpStream::connect(format!("{}:{}", host, port))
@@ -120,6 +124,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
 
     println!("{}", "Connected successfully!".green());
     println!("Type 'help' for available commands");
+    println!();
 
     // Store credentials for background transfers
     let host_str = host.to_string();
@@ -171,6 +176,17 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
     }
 
     loop {
+        // Print separator and status line before each prompt
+        print_separator();
+
+        // Get current local directory
+        let local_dir = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "~".to_string());
+
+        // Print status line
+        println!("{}", format_status_line("SFTP", host, &local_dir, &current_dir).dimmed());
+
         let prompt = format_prompt("sftp", &current_dir);
         let readline = rl.readline(&prompt);
 

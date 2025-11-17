@@ -3,6 +3,7 @@ use clap::{Parser, Subcommand};
 
 #[macro_use]
 mod command_helpers;
+mod banner;
 mod bookmarks;
 mod common;
 mod ftp_client;

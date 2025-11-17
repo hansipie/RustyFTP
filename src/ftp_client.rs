@@ -7,6 +7,7 @@ use suppaftp::{FtpStream, FtpError};
 use indicatif::ProgressBar;
 use std::io::{Read, Write};
 
+use crate::banner::{print_banner, format_status_line, print_separator};
 use crate::common::{
     CommandCompleter, format_prompt, get_history_path, KeyAction, check_key_action,
     execute_lcd, execute_lpwd, execute_lls, print_ftp_help, print_jobs, print_job_details,
@@ -74,7 +75,11 @@ macro_rules! ftp_retry {
 }
 
 pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure: bool) -> Result<()> {
-    println!("Connecting to {}:{} via FTP{}...", host, port, if secure { "S" } else { "" });
+    // Display banner
+    let protocol = if secure { "FTPS" } else { "FTP" };
+    print_banner(protocol, env!("CARGO_PKG_VERSION"));
+
+    println!("Connecting to {}:{} via {}...", host, port, protocol);
 
     let mut ftp = reconnect_ftp(host, port, user, password, secure)?;
 
@@ -88,6 +93,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
 
     println!("{}", "Connected successfully!".green());
     println!("Type 'help' for available commands");
+    println!();
 
     // Get initial working directory
     let mut current_dir = ftp.pwd().unwrap_or_else(|_| "/".to_string());
@@ -125,6 +131,17 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
     }
 
     loop {
+        // Print separator and status line before each prompt
+        print_separator();
+
+        // Get current local directory
+        let local_dir = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "~".to_string());
+
+        // Print status line
+        println!("{}", format_status_line(protocol, host, &local_dir, &current_dir).dimmed());
+
         let prompt = format_prompt("ftp", &current_dir);
         let readline = rl.readline(&prompt);
 
