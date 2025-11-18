@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use crate::mutex_utils::safe_lock;
 use std::thread;
 use std::io::{Read, Write};
 use suppaftp::{FtpStream, FtpError};
@@ -31,7 +32,7 @@ pub fn background_ftp_download(
         );
 
         let transfer_id = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match result {
                 Ok(_) => {
                     task_lock.mark_completed();
@@ -66,7 +67,7 @@ fn perform_ftp_download(
     task: &Arc<Mutex<TransferTask>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Get resume offset
-    let resume_offset = task.lock().unwrap().resume_from;
+    let resume_offset = safe_lock(&task, "transfer::task").resume_from;
     
     // Connect to FTP server
     let mut ftp = FtpStream::connect(format!("{}:{}", host, port))?;
@@ -83,7 +84,7 @@ fn perform_ftp_download(
 
     // Update total bytes in progress
     if let Some(size) = file_size {
-        if let Ok(mut progress) = task.lock().unwrap().progress.lock() {
+        if let Ok(mut progress) = safe_lock(&task, "transfer::task").progress.lock() {
             progress.total_bytes = size as u64;
         }
     }
@@ -115,7 +116,7 @@ fn perform_ftp_download(
 
         loop {
             // Check for cancellation (no ESC check for background transfers)
-            if task_clone.lock().unwrap().is_cancelled() {
+            if safe_lock(&task_clone, "transfer::task_clone").is_cancelled() {
                 return Err(FtpError::ConnectionError(
                     std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled by user")
                 ));
@@ -129,7 +130,7 @@ fn perform_ftp_download(
                     total_bytes += n as u64;
 
                     // Update progress (internal only)
-                    task_clone.lock().unwrap().update_progress(total_bytes);
+                    safe_lock(&task_clone, "transfer::task_clone").update_progress(total_bytes);
                 }
                 Err(e) => return Err(FtpError::ConnectionError(e)),
             }
@@ -166,7 +167,7 @@ pub fn background_ftp_upload(
         );
 
         let transfer_id = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match result {
                 Ok(_) => {
                     task_lock.mark_completed();
@@ -201,7 +202,7 @@ fn perform_ftp_upload(
     task: &Arc<Mutex<TransferTask>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Get resume offset
-    let resume_offset = task.lock().unwrap().resume_from;
+    let resume_offset = safe_lock(&task, "transfer::task").resume_from;
     
     // Connect to FTP server
     let mut ftp = FtpStream::connect(format!("{}:{}", host, port))?;
@@ -218,7 +219,7 @@ fn perform_ftp_upload(
     let file_size = file.metadata()?.len();
 
     // Update total bytes in progress
-    if let Ok(mut progress) = task.lock().unwrap().progress.lock() {
+    if let Ok(mut progress) = safe_lock(&task, "transfer::task").progress.lock() {
         progress.total_bytes = file_size;
     }
 
@@ -239,7 +240,7 @@ fn perform_ftp_upload(
     impl<R: Read> Read for ProgressReader<R> {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
             // Check for cancellation (no ESC check for background transfers)
-            if self.task.lock().unwrap().is_cancelled() {
+            if safe_lock(&self.task, "ProgressReader::read").is_cancelled() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::Interrupted,
                     "Transfer cancelled by user"
@@ -250,7 +251,7 @@ fn perform_ftp_upload(
             self.total_bytes += n as u64;
 
             // Update progress (internal only)
-            self.task.lock().unwrap().update_progress(self.total_bytes);
+            safe_lock(&self.task, "ProgressReader::read").update_progress(self.total_bytes);
 
             Ok(n)
         }
@@ -293,7 +294,7 @@ pub fn background_ftp_batch_download(
         );
 
         let transfer_id = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match result {
                 Ok(_) => {
                     task_lock.mark_completed();
@@ -340,7 +341,7 @@ fn perform_ftp_batch_download(
     // Process files from current_index onwards
     loop {
         // Check for cancellation
-        if task.lock().unwrap().is_cancelled() {
+        if safe_lock(&task, "transfer::task").is_cancelled() {
             // Properly close FTP connection before exiting
             let _ = ftp.quit();
             return Err("Transfer cancelled by user".into());
@@ -348,7 +349,7 @@ fn perform_ftp_batch_download(
 
         // Get current file info
         let (current_idx, file_info) = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             let idx = task_lock.current_index;
 
             if idx >= task_lock.files.len() {
@@ -372,7 +373,7 @@ fn perform_ftp_batch_download(
 
         // Update file status
         {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match download_result {
                 Ok(bytes) => {
                     task_lock.files[current_idx].status = FileStatus::Completed;
@@ -421,7 +422,7 @@ fn download_single_file(
 
         loop {
             // Check for cancellation
-            if task_clone.lock().unwrap().is_cancelled() {
+            if safe_lock(&task_clone, "transfer::task_clone").is_cancelled() {
                 return Err(FtpError::ConnectionError(
                     std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled by user")
                 ));
@@ -436,7 +437,7 @@ fn download_single_file(
 
                     // Update global progress
                     *total_transferred += n as u64;
-                    task_clone.lock().unwrap().update_global_progress(*total_transferred);
+                    safe_lock(&task_clone, "batch_upload::update").update_global_progress(*total_transferred);
                 }
                 Err(e) => return Err(FtpError::ConnectionError(e)),
             }
@@ -470,7 +471,7 @@ pub fn background_ftp_batch_upload(
         );
 
         let transfer_id = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match result {
                 Ok(_) => {
                     task_lock.mark_completed();
@@ -517,7 +518,7 @@ fn perform_ftp_batch_upload(
     // Process files from current_index onwards
     loop {
         // Check for cancellation
-        if task.lock().unwrap().is_cancelled() {
+        if safe_lock(&task, "transfer::task").is_cancelled() {
             // Properly close FTP connection before exiting
             let _ = ftp.quit();
             return Err("Transfer cancelled by user".into());
@@ -525,7 +526,7 @@ fn perform_ftp_batch_upload(
 
         // Get current file info
         let (current_idx, file_info) = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             let idx = task_lock.current_index;
 
             if idx >= task_lock.files.len() {
@@ -549,7 +550,7 @@ fn perform_ftp_batch_upload(
 
         // Update file status
         {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match upload_result {
                 Ok(bytes) => {
                     task_lock.files[current_idx].status = FileStatus::Completed;
@@ -599,7 +600,7 @@ fn upload_single_file(
     impl<R: Read> Read for ProgressReader<R> {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
             // Check for cancellation
-            if self.task.lock().unwrap().is_cancelled() {
+            if safe_lock(&self.task, "Batch ProgressReader::read").is_cancelled() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::Interrupted,
                     "Transfer cancelled by user"
@@ -609,11 +610,11 @@ fn upload_single_file(
             let n = self.inner.read(buf)?;
 
             // Update total transferred
-            let mut total = self.total_transferred.lock().unwrap();
+            let mut total = safe_lock(&self.total_transferred, "Batch ProgressReader::read");
             *total += n as u64;
 
             // Update global progress
-            self.task.lock().unwrap().update_global_progress(*total);
+            safe_lock(&self.task, "Batch ProgressReader::read").update_global_progress(*total);
 
             Ok(n)
         }
@@ -629,7 +630,7 @@ fn upload_single_file(
     let result = ftp.put_file(remote_file, &mut reader);
 
     // Update the outer total_transferred
-    *total_transferred = *total_arc.lock().unwrap();
+    *total_transferred = *safe_lock(&total_arc, "batch_upload_file::sync_total");
 
     match result {
         Ok(_) => Ok(file_size),

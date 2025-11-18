@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use crate::mutex_utils::safe_lock;
 use std::thread;
 use std::io::{Read, Write};
 use ssh2::Session;
@@ -33,7 +34,7 @@ pub fn background_sftp_download(
         );
 
         let transfer_id = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match result {
                 Ok(_) => {
                     task_lock.mark_completed();
@@ -68,7 +69,7 @@ fn perform_sftp_download(
     task: &Arc<Mutex<TransferTask>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Get resume offset
-    let resume_offset = task.lock().unwrap().resume_from;
+    let resume_offset = safe_lock(&task, "transfer::task").resume_from;
     
     // Connect to SSH server
     let tcp = TcpStream::connect(format!("{}:{}", host, port))?;
@@ -95,7 +96,7 @@ fn perform_sftp_download(
 
     // Update total bytes in progress
     if let Some(size) = file_size {
-        if let Ok(mut progress) = task.lock().unwrap().progress.lock() {
+        if let Ok(mut progress) = safe_lock(&task, "transfer::task").progress.lock() {
             progress.total_bytes = size;
         }
     }
@@ -120,7 +121,7 @@ fn perform_sftp_download(
 
     loop {
         // Check for cancellation
-        if task.lock().unwrap().is_cancelled() {
+        if safe_lock(&task, "transfer::task").is_cancelled() {
             return Err("Transfer cancelled by user".into());
         }
 
@@ -131,7 +132,7 @@ fn perform_sftp_download(
                 total_bytes += n as u64;
 
                 // Update progress
-                task.lock().unwrap().update_progress(total_bytes);
+                safe_lock(&task, "sftp::update").update_progress(total_bytes);
             }
             Err(e) => return Err(Box::new(e)),
         }
@@ -165,7 +166,7 @@ pub fn background_sftp_upload(
         );
 
         let transfer_id = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match result {
                 Ok(_) => {
                     task_lock.mark_completed();
@@ -200,7 +201,7 @@ fn perform_sftp_upload(
     task: &Arc<Mutex<TransferTask>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Get resume offset
-    let resume_offset = task.lock().unwrap().resume_from;
+    let resume_offset = safe_lock(&task, "transfer::task").resume_from;
     
     // Connect to SSH server
     let tcp = TcpStream::connect(format!("{}:{}", host, port))?;
@@ -217,7 +218,7 @@ fn perform_sftp_upload(
     let file_size = local.metadata()?.len();
 
     // Update total bytes in progress
-    if let Ok(mut progress) = task.lock().unwrap().progress.lock() {
+    if let Ok(mut progress) = safe_lock(&task, "transfer::task").progress.lock() {
         progress.total_bytes = file_size;
     }
 
@@ -249,7 +250,7 @@ fn perform_sftp_upload(
 
     loop {
         // Check for cancellation
-        if task.lock().unwrap().is_cancelled() {
+        if safe_lock(&task, "transfer::task").is_cancelled() {
             return Err("Transfer cancelled by user".into());
         }
 
@@ -260,7 +261,7 @@ fn perform_sftp_upload(
                 total_bytes += n as u64;
 
                 // Update progress
-                task.lock().unwrap().update_progress(total_bytes);
+                safe_lock(&task, "sftp::update").update_progress(total_bytes);
             }
             Err(e) => return Err(Box::new(e)),
         }
@@ -290,7 +291,7 @@ pub fn background_sftp_batch_download(
         );
 
         let transfer_id = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match result {
                 Ok(_) => {
                     task_lock.mark_completed();
@@ -337,14 +338,14 @@ fn perform_sftp_batch_download(
     // Process files from current_index onwards
     loop {
         // Check for cancellation
-        if task.lock().unwrap().is_cancelled() {
+        if safe_lock(&task, "transfer::task").is_cancelled() {
             // SSH sessions don't need explicit quit like FTP, but we should return error
             return Err("Transfer cancelled by user".into());
         }
 
         // Get current file info
         let (current_idx, file_info) = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             let idx = task_lock.current_index;
 
             if idx >= task_lock.files.len() {
@@ -369,7 +370,7 @@ fn perform_sftp_batch_download(
 
         // Update file status
         {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match download_result {
                 Ok(bytes) => {
                     task_lock.files[current_idx].status = FileStatus::Completed;
@@ -421,7 +422,7 @@ fn download_single_sftp_file(
 
     loop {
         // Check for cancellation
-        if task.lock().unwrap().is_cancelled() {
+        if safe_lock(&task, "transfer::task").is_cancelled() {
             return Err("Transfer cancelled by user".into());
         }
 
@@ -433,7 +434,7 @@ fn download_single_sftp_file(
 
                 // Update global progress
                 *total_transferred += n as u64;
-                task.lock().unwrap().update_global_progress(*total_transferred);
+                safe_lock(&task, "sftp_batch::update").update_global_progress(*total_transferred);
             }
             Err(e) => return Err(Box::new(e)),
         }
@@ -463,7 +464,7 @@ pub fn background_sftp_batch_upload(
         );
 
         let transfer_id = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match result {
                 Ok(_) => {
                     task_lock.mark_completed();
@@ -510,14 +511,14 @@ fn perform_sftp_batch_upload(
     // Process files from current_index onwards
     loop {
         // Check for cancellation
-        if task.lock().unwrap().is_cancelled() {
+        if safe_lock(&task, "transfer::task").is_cancelled() {
             // SSH sessions don't need explicit quit like FTP, but we should return error
             return Err("Transfer cancelled by user".into());
         }
 
         // Get current file info
         let (current_idx, file_info) = {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             let idx = task_lock.current_index;
 
             if idx >= task_lock.files.len() {
@@ -542,7 +543,7 @@ fn perform_sftp_batch_upload(
 
         // Update file status
         {
-            let mut task_lock = task.lock().unwrap();
+            let mut task_lock = safe_lock(&task, "transfer::task");
             match upload_result {
                 Ok(bytes) => {
                     task_lock.files[current_idx].status = FileStatus::Completed;
@@ -594,7 +595,7 @@ fn upload_single_sftp_file(
 
     loop {
         // Check for cancellation
-        if task.lock().unwrap().is_cancelled() {
+        if safe_lock(&task, "transfer::task").is_cancelled() {
             return Err("Transfer cancelled by user".into());
         }
 
@@ -605,7 +606,7 @@ fn upload_single_sftp_file(
 
                 // Update global progress
                 *total_transferred += n as u64;
-                task.lock().unwrap().update_global_progress(*total_transferred);
+                safe_lock(&task, "sftp_batch::update").update_global_progress(*total_transferred);
             }
             Err(e) => return Err(Box::new(e)),
         }

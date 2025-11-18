@@ -1,9 +1,19 @@
+//! RustyFTP - A modern FTP/SFTP client written in Rust
+//!
+//! This application provides secure and efficient file transfer capabilities
+//! via FTP, FTPS, and SFTP protocols.
+
+#![warn(clippy::unwrap_used)]
+#![warn(clippy::expect_used)]
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use zeroize::Zeroizing;
 
 #[macro_use]
 mod command_helpers;
+#[macro_use]
+mod mutex_utils;
 mod banner;
 mod bookmarks;
 mod common;

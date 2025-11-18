@@ -291,3 +291,259 @@ pub fn sort_entries(entries: &mut [FileEntry], sort_by: SortBy) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn test_parse_ftp_line_standard_file() {
+        let line = "-rw-r--r--   1 user group  1234 Jan 15 2024 testfile.txt";
+        let entry = FileEntry::parse_ftp_line(line).unwrap();
+
+        assert_eq!(entry.name, "testfile.txt");
+        assert!(!entry.is_dir);
+        assert_eq!(entry.size, 1234);
+        assert_eq!(entry.permissions, Some("-rw-r--r--".to_string()));
+        assert_eq!(entry.owner, Some("user".to_string()));
+        assert_eq!(entry.group, Some("group".to_string()));
+        assert!(entry.modified.is_some());
+    }
+
+    #[test]
+    fn test_parse_ftp_line_directory() {
+        let line = "drwxr-xr-x   2 admin staff  4096 Dec 25 12:00 mydir";
+        let entry = FileEntry::parse_ftp_line(line).unwrap();
+
+        assert_eq!(entry.name, "mydir");
+        assert!(entry.is_dir);
+        assert_eq!(entry.size, 4096);
+        assert_eq!(entry.permissions, Some("drwxr-xr-x".to_string()));
+        assert_eq!(entry.owner, Some("admin".to_string()));
+        assert_eq!(entry.group, Some("staff".to_string()));
+    }
+
+    #[test]
+    fn test_parse_ftp_line_filename_with_spaces() {
+        let line = "-rw-r--r--   1 user group  5678 Mar 10 2024 my file with spaces.txt";
+        let entry = FileEntry::parse_ftp_line(line).unwrap();
+
+        assert_eq!(entry.name, "my file with spaces.txt");
+        assert_eq!(entry.size, 5678);
+    }
+
+    #[test]
+    fn test_parse_ftp_line_symlink() {
+        let line = "lrwxrwxrwx   1 user group  10 Apr 1 2024 link";
+        let entry = FileEntry::parse_ftp_line(line).unwrap();
+
+        assert_eq!(entry.name, "link");
+        assert!(!entry.is_dir); // symlinks are not directories in this simple parser
+        assert_eq!(entry.permissions, Some("lrwxrwxrwx".to_string()));
+    }
+
+    #[test]
+    fn test_parse_ftp_line_invalid() {
+        let line = "invalid line without proper format";
+        let entry = FileEntry::parse_ftp_line(line);
+
+        assert!(entry.is_none());
+    }
+
+    #[test]
+    fn test_parse_ftp_line_empty() {
+        let entry = FileEntry::parse_ftp_line("");
+        assert!(entry.is_none());
+    }
+
+    #[test]
+    fn test_format_size_bytes() {
+        assert_eq!(format_size(100), "100B");
+        assert_eq!(format_size(0), "0B");
+        assert_eq!(format_size(1023), "1023B");
+    }
+
+    #[test]
+    fn test_format_size_kilobytes() {
+        assert_eq!(format_size(1024), "1.0K");
+        assert_eq!(format_size(1536), "1.5K");
+        assert_eq!(format_size(10240), "10.0K");
+    }
+
+    #[test]
+    fn test_format_size_megabytes() {
+        assert_eq!(format_size(1048576), "1.0M"); // 1024 * 1024
+        assert_eq!(format_size(5242880), "5.0M"); // 5 MB
+    }
+
+    #[test]
+    fn test_format_size_gigabytes() {
+        assert_eq!(format_size(1073741824), "1.0G"); // 1024^3
+        assert_eq!(format_size(2147483648), "2.0G"); // 2 GB
+    }
+
+    #[test]
+    fn test_format_size_terabytes() {
+        assert_eq!(format_size(1099511627776), "1.0T"); // 1024^4
+    }
+
+    #[test]
+    fn test_sort_entries_by_name() {
+        let mut entries = vec![
+            FileEntry {
+                name: "zebra.txt".to_string(),
+                is_dir: false,
+                size: 100,
+                permissions: None,
+                modified: None,
+                owner: None,
+                group: None,
+            },
+            FileEntry {
+                name: "apple.txt".to_string(),
+                is_dir: false,
+                size: 200,
+                permissions: None,
+                modified: None,
+                owner: None,
+                group: None,
+            },
+            FileEntry {
+                name: "banana".to_string(),
+                is_dir: true,
+                size: 0,
+                permissions: None,
+                modified: None,
+                owner: None,
+                group: None,
+            },
+        ];
+
+        sort_entries(&mut entries, SortBy::Name);
+
+        // Directories should come first, then sorted alphabetically
+        assert_eq!(entries[0].name, "banana");
+        assert!(entries[0].is_dir);
+        assert_eq!(entries[1].name, "apple.txt");
+        assert_eq!(entries[2].name, "zebra.txt");
+    }
+
+    #[test]
+    fn test_sort_entries_by_size() {
+        let mut entries = vec![
+            FileEntry {
+                name: "small.txt".to_string(),
+                is_dir: false,
+                size: 100,
+                permissions: None,
+                modified: None,
+                owner: None,
+                group: None,
+            },
+            FileEntry {
+                name: "large.txt".to_string(),
+                is_dir: false,
+                size: 5000,
+                permissions: None,
+                modified: None,
+                owner: None,
+                group: None,
+            },
+            FileEntry {
+                name: "dir".to_string(),
+                is_dir: true,
+                size: 0,
+                permissions: None,
+                modified: None,
+                owner: None,
+                group: None,
+            },
+        ];
+
+        sort_entries(&mut entries, SortBy::Size);
+
+        // Directories first, then by size descending
+        assert_eq!(entries[0].name, "dir");
+        assert_eq!(entries[1].name, "large.txt");
+        assert_eq!(entries[2].name, "small.txt");
+    }
+
+    #[test]
+    fn test_sort_entries_by_date() {
+        let mut entries = vec![
+            FileEntry {
+                name: "old.txt".to_string(),
+                is_dir: false,
+                size: 100,
+                permissions: None,
+                modified: Some(Utc.with_ymd_and_hms(2023, 1, 1, 0, 0, 0).unwrap()),
+                owner: None,
+                group: None,
+            },
+            FileEntry {
+                name: "new.txt".to_string(),
+                is_dir: false,
+                size: 200,
+                permissions: None,
+                modified: Some(Utc.with_ymd_and_hms(2024, 12, 1, 0, 0, 0).unwrap()),
+                owner: None,
+                group: None,
+            },
+            FileEntry {
+                name: "dir".to_string(),
+                is_dir: true,
+                size: 0,
+                permissions: None,
+                modified: Some(Utc.with_ymd_and_hms(2024, 6, 1, 0, 0, 0).unwrap()),
+                owner: None,
+                group: None,
+            },
+        ];
+
+        sort_entries(&mut entries, SortBy::Date);
+
+        // Directories first, then by date (most recent first)
+        assert_eq!(entries[0].name, "dir");
+        assert_eq!(entries[1].name, "new.txt");
+        assert_eq!(entries[2].name, "old.txt");
+    }
+
+    #[test]
+    fn test_file_entry_icon() {
+        let file = FileEntry {
+            name: "test.txt".to_string(),
+            is_dir: false,
+            size: 0,
+            permissions: None,
+            modified: None,
+            owner: None,
+            group: None,
+        };
+        assert_eq!(file.icon(), "📄");
+
+        let dir = FileEntry {
+            name: "test_dir".to_string(),
+            is_dir: true,
+            size: 0,
+            permissions: None,
+            modified: None,
+            owner: None,
+            group: None,
+        };
+        assert_eq!(dir.icon(), "📁");
+    }
+
+    #[test]
+    fn test_format_date_some() {
+        let date = Some(Utc.with_ymd_and_hms(2024, 3, 15, 14, 30, 0).unwrap());
+        let formatted = format_date(&date);
+        assert_eq!(formatted, "Mar 15 14:30");
+    }
+
+    #[test]
+    fn test_format_date_none() {
+        let formatted = format_date(&None);
+        assert_eq!(formatted, "");
+    }
+}

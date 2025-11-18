@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, atomic::{AtomicUsize, AtomicBool, Ordering}};
 use std::time::{SystemTime, Duration, Instant};
 use owo_colors::OwoColorize;
+use crate::mutex_utils::safe_lock;
 
 /// Unique identifier for a transfer
 pub type TransferId = usize;
@@ -198,11 +199,11 @@ impl TransferTask {
     }
 
     pub fn get_status(&self) -> TransferStatus {
-        *self.status.lock().unwrap()
+        *safe_lock(&self.status, "TransferTask::get_status")
     }
 
     pub fn get_progress(&self) -> ProgressInfo {
-        self.progress.lock().unwrap().clone()
+        safe_lock(&self.progress, "TransferTask::get_progress").clone()
     }
 
     pub fn update_progress(&self, bytes_transferred: u64) {
@@ -318,7 +319,7 @@ impl BatchTransferTask {
     }
 
     pub fn get_status(&self) -> TransferStatus {
-        *self.status.lock().unwrap()
+        *safe_lock(&self.status, "BatchTransferTask::get_status")
     }
 
     pub fn update_global_progress(&self, total_transferred: u64) {
@@ -328,7 +329,7 @@ impl BatchTransferTask {
     }
 
     pub fn get_global_progress(&self) -> ProgressInfo {
-        self.global_progress.lock().unwrap().clone()
+        safe_lock(&self.global_progress, "BatchTransferTask::get_global_progress").clone()
     }
 
     pub fn completed_count(&self) -> usize {
@@ -388,7 +389,7 @@ impl TransferManager {
             total_bytes,
         )));
 
-        self.active_transfers.lock().unwrap().insert(id, Arc::clone(&task));
+        safe_lock(&self.active_transfers, "TransferManager::active_transfers").insert(id, Arc::clone(&task));
         task
     }
 
@@ -412,13 +413,13 @@ impl TransferManager {
             resume_from,
         )));
 
-        self.active_transfers.lock().unwrap().insert(id, Arc::clone(&task));
+        safe_lock(&self.active_transfers, "TransferManager::active_transfers").insert(id, Arc::clone(&task));
         task
     }
 
     pub fn complete_transfer(&self, id: TransferId) {
-        if let Some(task) = self.active_transfers.lock().unwrap().remove(&id) {
-            let mut completed = self.completed_transfers.lock().unwrap();
+        if let Some(task) = safe_lock(&self.active_transfers, "TransferManager::active_transfers").remove(&id) {
+            let mut completed = safe_lock(&self.completed_transfers, "TransferManager::completed_transfers");
             completed.push_back(task);
 
             // Keep only the last max_history transfers
@@ -429,8 +430,8 @@ impl TransferManager {
     }
 
     pub fn cancel_transfer(&self, id: TransferId) -> bool {
-        if let Some(task) = self.active_transfers.lock().unwrap().get(&id) {
-            task.lock().unwrap().cancel();
+        if let Some(task) = safe_lock(&self.active_transfers, "TransferManager::active_transfers").get(&id) {
+            safe_lock(task, "TransferManager::cancel_transfer").cancel();
             true
         } else {
             false
@@ -438,35 +439,35 @@ impl TransferManager {
     }
 
     pub fn get_transfer(&self, id: TransferId) -> Option<Arc<Mutex<TransferTask>>> {
-        self.active_transfers.lock().unwrap().get(&id).cloned()
+        safe_lock(&self.active_transfers, "TransferManager::active_transfers").get(&id).cloned()
             .or_else(|| {
-                self.completed_transfers.lock().unwrap()
+                safe_lock(&self.completed_transfers, "TransferManager::completed_transfers")
                     .iter()
-                    .find(|t| t.lock().unwrap().id == id)
+                    .find(|t| safe_lock(&t, "transfer_task").id == id)
                     .cloned()
             })
     }
 
     pub fn list_active_transfers(&self) -> Vec<Arc<Mutex<TransferTask>>> {
-        self.active_transfers.lock().unwrap().values().cloned().collect()
+        safe_lock(&self.active_transfers, "TransferManager::active_transfers").values().cloned().collect()
     }
 
     pub fn list_all_transfers(&self) -> Vec<Arc<Mutex<TransferTask>>> {
         let mut transfers = self.list_active_transfers();
-        transfers.extend(self.completed_transfers.lock().unwrap().iter().cloned());
-        transfers.sort_by_key(|t| t.lock().unwrap().id);
+        transfers.extend(safe_lock(&self.completed_transfers, "TransferManager::completed_transfers").iter().cloned());
+        transfers.sort_by_key(|t| safe_lock(&t, "transfer_task").id);
         transfers
     }
 
     pub fn clear_completed(&self) -> usize {
-        let mut completed = self.completed_transfers.lock().unwrap();
+        let mut completed = safe_lock(&self.completed_transfers, "TransferManager::completed_transfers");
         let count = completed.len();
         completed.clear();
         count
     }
 
     pub fn active_count(&self) -> usize {
-        self.active_transfers.lock().unwrap().len()
+        safe_lock(&self.active_transfers, "TransferManager::active_transfers").len()
     }
 
     // Batch transfer methods
@@ -485,13 +486,13 @@ impl TransferManager {
             files,
         )));
 
-        self.active_batch_transfers.lock().unwrap().insert(id, Arc::clone(&task));
+        safe_lock(&self.active_batch_transfers, "TransferManager::active_batch_transfers").insert(id, Arc::clone(&task));
         task
     }
 
     pub fn complete_batch_transfer(&self, id: TransferId) {
-        if let Some(task) = self.active_batch_transfers.lock().unwrap().remove(&id) {
-            let mut completed = self.completed_batch_transfers.lock().unwrap();
+        if let Some(task) = safe_lock(&self.active_batch_transfers, "TransferManager::active_batch_transfers").remove(&id) {
+            let mut completed = safe_lock(&self.completed_batch_transfers, "TransferManager::completed_batch_transfers");
             completed.push_back(task);
 
             // Keep only the last max_history transfers
@@ -502,8 +503,8 @@ impl TransferManager {
     }
 
     pub fn cancel_batch_transfer(&self, id: TransferId) -> bool {
-        if let Some(task) = self.active_batch_transfers.lock().unwrap().get(&id) {
-            task.lock().unwrap().cancel();
+        if let Some(task) = safe_lock(&self.active_batch_transfers, "TransferManager::active_batch_transfers").get(&id) {
+            safe_lock(task, "TransferManager::cancel_batch_transfer").cancel();
             true
         } else {
             false
@@ -511,35 +512,35 @@ impl TransferManager {
     }
 
     pub fn get_batch_transfer(&self, id: TransferId) -> Option<Arc<Mutex<BatchTransferTask>>> {
-        self.active_batch_transfers.lock().unwrap().get(&id).cloned()
+        safe_lock(&self.active_batch_transfers, "TransferManager::active_batch_transfers").get(&id).cloned()
             .or_else(|| {
-                self.completed_batch_transfers.lock().unwrap()
+                safe_lock(&self.completed_batch_transfers, "TransferManager::completed_batch_transfers")
                     .iter()
-                    .find(|t| t.lock().unwrap().id == id)
+                    .find(|t| safe_lock(&t, "transfer_task").id == id)
                     .cloned()
             })
     }
 
     pub fn list_active_batch_transfers(&self) -> Vec<Arc<Mutex<BatchTransferTask>>> {
-        self.active_batch_transfers.lock().unwrap().values().cloned().collect()
+        safe_lock(&self.active_batch_transfers, "TransferManager::active_batch_transfers").values().cloned().collect()
     }
 
     pub fn list_all_batch_transfers(&self) -> Vec<Arc<Mutex<BatchTransferTask>>> {
         let mut transfers = self.list_active_batch_transfers();
-        transfers.extend(self.completed_batch_transfers.lock().unwrap().iter().cloned());
-        transfers.sort_by_key(|t| t.lock().unwrap().id);
+        transfers.extend(safe_lock(&self.completed_batch_transfers, "TransferManager::completed_batch_transfers").iter().cloned());
+        transfers.sort_by_key(|t| safe_lock(&t, "transfer_task").id);
         transfers
     }
 
     pub fn clear_completed_batches(&self) -> usize {
-        let mut completed = self.completed_batch_transfers.lock().unwrap();
+        let mut completed = safe_lock(&self.completed_batch_transfers, "TransferManager::completed_batch_transfers");
         let count = completed.len();
         completed.clear();
         count
     }
 
     pub fn active_batch_count(&self) -> usize {
-        self.active_batch_transfers.lock().unwrap().len()
+        safe_lock(&self.active_batch_transfers, "TransferManager::active_batch_transfers").len()
     }
 }
 
@@ -581,5 +582,336 @@ pub fn format_duration(duration: Duration) -> String {
         format!("{}m {}s", secs / 60, secs % 60)
     } else {
         format!("{}h {}m {}s", secs / 3600, (secs % 3600) / 60, secs % 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+
+    #[test]
+    fn test_transfer_direction_display() {
+        assert_eq!(format!("{}", TransferDirection::Upload), "Upload");
+        assert_eq!(format!("{}", TransferDirection::Download), "Download");
+    }
+
+    #[test]
+    fn test_transfer_status_equality() {
+        assert_eq!(TransferStatus::Running, TransferStatus::Running);
+        assert_eq!(TransferStatus::Completed, TransferStatus::Completed);
+        assert_eq!(TransferStatus::Failed, TransferStatus::Failed);
+        assert_eq!(TransferStatus::Cancelled, TransferStatus::Cancelled);
+
+        assert_ne!(TransferStatus::Running, TransferStatus::Completed);
+    }
+
+    #[test]
+    fn test_progress_info_percent() {
+        let progress = ProgressInfo {
+            bytes_transferred: 50,
+            total_bytes: 100,
+            started_at: Instant::now(),
+        };
+
+        assert_eq!(progress.percent(), 50);
+    }
+
+    #[test]
+    fn test_progress_info_percent_zero_total() {
+        let progress = ProgressInfo {
+            bytes_transferred: 50,
+            total_bytes: 0,
+            started_at: Instant::now(),
+        };
+
+        assert_eq!(progress.percent(), 0);
+    }
+
+    #[test]
+    fn test_progress_info_speed() {
+        let mut progress = ProgressInfo::new(1000);
+        progress.bytes_transferred = 500;
+
+        // Wait a bit to have a non-zero elapsed time
+        thread::sleep(Duration::from_millis(10));
+
+        let speed = progress.speed();
+        assert!(speed > 0.0);
+    }
+
+    #[test]
+    fn test_progress_info_eta() {
+        let mut progress = ProgressInfo::new(1000);
+        progress.bytes_transferred = 0;
+
+        // No bytes transferred yet, should return None
+        assert!(progress.eta().is_none());
+
+        progress.bytes_transferred = 100;
+        thread::sleep(Duration::from_millis(10));
+
+        // Some bytes transferred, should return Some
+        let eta = progress.eta();
+        assert!(eta.is_some());
+    }
+
+    #[test]
+    fn test_transfer_task_creation() {
+        let task = TransferTask::new(
+            1,
+            "test.txt".to_string(),
+            "/remote/test.txt".to_string(),
+            "/local/test.txt".to_string(),
+            TransferDirection::Download,
+            1000,
+        );
+
+        assert_eq!(task.id, 1);
+        assert_eq!(task.file_name, "test.txt");
+        assert_eq!(task.direction, TransferDirection::Download);
+        assert_eq!(*task.status.lock().unwrap(), TransferStatus::Running);
+        assert!(!task.cancel_flag.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn test_transfer_task_cancel() {
+        let task = TransferTask::new(
+            1,
+            "test.txt".to_string(),
+            "/remote/test.txt".to_string(),
+            "/local/test.txt".to_string(),
+            TransferDirection::Download,
+            1000,
+        );
+
+        assert!(!task.is_cancelled());
+
+        task.cancel_flag.store(true, Ordering::Relaxed);
+        assert!(task.is_cancelled());
+    }
+
+    #[test]
+    fn test_transfer_task_update_progress() {
+        let task = Arc::new(Mutex::new(TransferTask::new(
+            1,
+            "test.txt".to_string(),
+            "/remote/test.txt".to_string(),
+            "/local/test.txt".to_string(),
+            TransferDirection::Download,
+            1000,
+        )));
+
+        {
+            let t = task.lock().unwrap();
+            t.update_progress(500);
+
+            let progress = t.get_progress();
+            assert_eq!(progress.bytes_transferred, 500);
+            assert_eq!(progress.total_bytes, 1000);
+        }
+    }
+
+    #[test]
+    fn test_transfer_manager_creation() {
+        let manager = TransferManager::new();
+        assert_eq!(manager.active_count(), 0);
+        assert_eq!(manager.list_all_transfers().len(), 0);
+    }
+
+    #[test]
+    fn test_transfer_manager_unique_ids() {
+        let manager = TransferManager::new();
+
+        let task1 = manager.create_transfer(
+            "file1.txt".to_string(),
+            "/remote/file1.txt".to_string(),
+            "/local/file1.txt".to_string(),
+            TransferDirection::Download,
+            1000,
+        );
+
+        let task2 = manager.create_transfer(
+            "file2.txt".to_string(),
+            "/remote/file2.txt".to_string(),
+            "/local/file2.txt".to_string(),
+            TransferDirection::Download,
+            1000,
+        );
+
+        let task3 = manager.create_transfer(
+            "file3.txt".to_string(),
+            "/remote/file3.txt".to_string(),
+            "/local/file3.txt".to_string(),
+            TransferDirection::Download,
+            1000,
+        );
+
+        let id1 = task1.lock().unwrap().id;
+        let id2 = task2.lock().unwrap().id;
+        let id3 = task3.lock().unwrap().id;
+
+        assert_ne!(id1, id2);
+        assert_ne!(id2, id3);
+        assert_ne!(id1, id3);
+    }
+
+    #[test]
+    fn test_transfer_manager_create_and_get() {
+        let manager = TransferManager::new();
+
+        let task = manager.create_transfer(
+            "test.txt".to_string(),
+            "/remote/test.txt".to_string(),
+            "/local/test.txt".to_string(),
+            TransferDirection::Download,
+            1000,
+        );
+
+        let id = task.lock().unwrap().id;
+        let retrieved = manager.get_transfer(id);
+        assert!(retrieved.is_some());
+
+        let retrieved_task = retrieved.unwrap();
+        let locked = retrieved_task.lock().unwrap();
+        assert_eq!(locked.file_name, "test.txt");
+    }
+
+    #[test]
+    fn test_transfer_manager_active_count() {
+        let manager = TransferManager::new();
+
+        let task1 = manager.create_transfer(
+            "test1.txt".to_string(),
+            "/remote/test1.txt".to_string(),
+            "/local/test1.txt".to_string(),
+            TransferDirection::Download,
+            1000,
+        );
+
+        let _task2 = manager.create_transfer(
+            "test2.txt".to_string(),
+            "/remote/test2.txt".to_string(),
+            "/local/test2.txt".to_string(),
+            TransferDirection::Upload,
+            2000,
+        );
+
+        assert_eq!(manager.active_count(), 2);
+
+        // Mark one as completed
+        let id1 = task1.lock().unwrap().id;
+        {
+            let t1 = task1.lock().unwrap();
+            *t1.status.lock().unwrap() = TransferStatus::Completed;
+        }
+        manager.complete_transfer(id1);
+
+        assert_eq!(manager.active_count(), 1);
+    }
+
+    #[test]
+    fn test_transfer_manager_cancel() {
+        let manager = TransferManager::new();
+
+        let task = manager.create_transfer(
+            "test.txt".to_string(),
+            "/remote/test.txt".to_string(),
+            "/local/test.txt".to_string(),
+            TransferDirection::Download,
+            1000,
+        );
+
+        let id = task.lock().unwrap().id;
+        let result = manager.cancel_transfer(id);
+        assert!(result);
+
+        let retrieved = manager.get_transfer(id).unwrap();
+        let locked = retrieved.lock().unwrap();
+        assert_eq!(*locked.status.lock().unwrap(), TransferStatus::Cancelled);
+    }
+
+    #[test]
+    fn test_transfer_manager_cancel_nonexistent() {
+        let manager = TransferManager::new();
+        let result = manager.cancel_transfer(999);
+        assert!(!result);
+    }
+
+    #[test]
+    fn test_transfer_manager_clear_completed() {
+        let manager = TransferManager::new();
+
+        let task1 = manager.create_transfer(
+            "completed.txt".to_string(),
+            "/remote/completed.txt".to_string(),
+            "/local/completed.txt".to_string(),
+            TransferDirection::Download,
+            1000,
+        );
+
+        let _task2 = manager.create_transfer(
+            "running.txt".to_string(),
+            "/remote/running.txt".to_string(),
+            "/local/running.txt".to_string(),
+            TransferDirection::Download,
+            2000,
+        );
+
+        // Mark first as completed
+        let id1 = task1.lock().unwrap().id;
+        {
+            let t = task1.lock().unwrap();
+            *t.status.lock().unwrap() = TransferStatus::Completed;
+        }
+        manager.complete_transfer(id1);
+
+        // Should have 1 active and 1 completed
+        assert_eq!(manager.active_count(), 1);
+
+        manager.clear_completed();
+
+        // Only running transfer should remain active
+        assert_eq!(manager.active_count(), 1);
+        let transfers = manager.list_all_transfers();
+        assert_eq!(transfers.len(), 1);
+
+        let locked = transfers[0].lock().unwrap();
+        assert_eq!(locked.file_name, "running.txt");
+    }
+
+    #[test]
+    fn test_format_bytes() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(100), "100 B");
+        assert_eq!(format_bytes(1024), "1.00 KB");
+        assert_eq!(format_bytes(1048576), "1.00 MB");
+        assert_eq!(format_bytes(1073741824), "1.00 GB");
+    }
+
+    #[test]
+    fn test_format_speed() {
+        let speed = format_speed(1024.0);
+        assert!(speed.contains("KB/s"));
+
+        let speed = format_speed(1048576.0);
+        assert!(speed.contains("MB/s"));
+    }
+
+    #[test]
+    fn test_format_duration() {
+        assert_eq!(format_duration(Duration::from_secs(30)), "30s");
+        assert_eq!(format_duration(Duration::from_secs(90)), "1m 30s");
+        assert_eq!(format_duration(Duration::from_secs(3665)), "1h 1m 5s");
+    }
+
+    #[test]
+    fn test_file_status_equality() {
+        assert_eq!(FileStatus::Pending, FileStatus::Pending);
+        assert_eq!(FileStatus::InProgress, FileStatus::InProgress);
+        assert_eq!(FileStatus::Completed, FileStatus::Completed);
+        assert_eq!(FileStatus::Failed, FileStatus::Failed);
+
+        assert_ne!(FileStatus::Pending, FileStatus::Completed);
     }
 }

@@ -9,6 +9,7 @@ use std::io::{self, Write};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use std::time::Duration;
 use strsim::jaro_winkler;
+use crate::mutex_utils::safe_lock;
 
 /// Parse command line respecting quoted strings
 pub fn parse_command_line(input: &str) -> Vec<String> {
@@ -535,7 +536,7 @@ pub fn print_jobs(manager: &TransferManager) {
 
     // Display individual transfers
     for transfer_arc in &transfers {
-        let transfer = transfer_arc.lock().unwrap();
+        let transfer = safe_lock(transfer_arc, "print_jobs::transfer");
         let progress = transfer.get_progress();
         let status = transfer.get_status();
 
@@ -582,7 +583,7 @@ pub fn print_jobs(manager: &TransferManager) {
 
     // Display batch transfers
     for batch_arc in &batch_transfers {
-        let batch = batch_arc.lock().unwrap();
+        let batch = safe_lock(batch_arc, "print_jobs::batch");
         let status = batch.get_status();
         let progress = batch.get_global_progress();
 
@@ -643,7 +644,7 @@ pub fn print_jobs(manager: &TransferManager) {
 pub fn print_job_details(manager: &TransferManager, id: usize) {
     // Try to find as individual transfer first
     if let Some(transfer_arc) = manager.get_transfer(id) {
-        let transfer = transfer_arc.lock().unwrap();
+        let transfer = safe_lock(&transfer_arc, "print_job_details::transfer");
         let progress = transfer.get_progress();
         let status = transfer.get_status();
 
@@ -718,7 +719,7 @@ pub fn print_job_details(manager: &TransferManager, id: usize) {
 
     // Try to find as batch transfer
     if let Some(batch_arc) = manager.get_batch_transfer(id) {
-        let batch = batch_arc.lock().unwrap();
+        let batch = safe_lock(&batch_arc, "print_job_details::batch");
         let status = batch.get_status();
         let progress = batch.get_global_progress();
 
@@ -884,4 +885,128 @@ pub struct RemoteFileInfo {
     pub path: String,
     pub is_dir: bool,
     pub size: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_command_line_simple() {
+        let result = parse_command_line("ls -l test");
+        assert_eq!(result, vec!["ls", "-l", "test"]);
+    }
+
+    #[test]
+    fn test_parse_command_line_with_quotes() {
+        let result = parse_command_line("get \"my file.txt\"");
+        assert_eq!(result, vec!["get", "my file.txt"]);
+    }
+
+    #[test]
+    fn test_parse_command_line_multiple_quotes() {
+        let result = parse_command_line("rename \"old name.txt\" \"new name.txt\"");
+        assert_eq!(result, vec!["rename", "old name.txt", "new name.txt"]);
+    }
+
+    #[test]
+    fn test_parse_command_line_empty() {
+        let result = parse_command_line("");
+        assert_eq!(result, Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_parse_command_line_whitespace() {
+        let result = parse_command_line("  ls   -l  ");
+        assert_eq!(result, vec!["ls", "-l"]);
+    }
+
+    #[test]
+    fn test_parse_command_line_tabs() {
+        let result = parse_command_line("cd\t/path/to/dir");
+        assert_eq!(result, vec!["cd", "/path/to/dir"]);
+    }
+
+    #[test]
+    fn test_parse_command_line_nested_spaces() {
+        let result = parse_command_line("put \"path with  multiple   spaces.txt\"");
+        assert_eq!(result, vec!["put", "path with  multiple   spaces.txt"]);
+    }
+
+    #[test]
+    fn test_format_prompt_short_path() {
+        let result = format_prompt("ftp", "/home/user");
+        assert_eq!(result, "ftp:/home/user> ");
+    }
+
+    #[test]
+    fn test_format_prompt_long_path() {
+        let long_path = "/very/long/path/to/some/directory/with/many/subdirectories";
+        let result = format_prompt("ftp", long_path);
+
+        // Should be truncated and start with "ftp:/.../subdirectories> "
+        assert!(result.starts_with("ftp:/..."));
+        assert!(result.ends_with("> "));
+        assert!(result.len() <= 50); // protocol + max path length + "> "
+    }
+
+    #[test]
+    fn test_format_prompt_root() {
+        let result = format_prompt("sftp", "/");
+        assert_eq!(result, "sftp:/> ");
+    }
+
+    #[test]
+    fn test_format_prompt_different_protocols() {
+        let result1 = format_prompt("ftp", "/home");
+        let result2 = format_prompt("sftp", "/home");
+
+        assert!(result1.starts_with("ftp:"));
+        assert!(result2.starts_with("sftp:"));
+    }
+
+    #[test]
+    fn test_suggest_similar_command_exact_match() {
+        let commands = vec!["ls", "cd", "pwd", "get", "put"];
+
+        // High similarity should return suggestion
+        let result = suggest_similar_command("lss", &commands);
+        assert_eq!(result, Some("ls".to_string()));
+    }
+
+    #[test]
+    fn test_suggest_similar_command_close_match() {
+        let commands = vec!["ls", "cd", "pwd", "get", "put", "mkdir"];
+
+        let result = suggest_similar_command("mkdi", &commands);
+        assert_eq!(result, Some("mkdir".to_string()));
+    }
+
+    #[test]
+    fn test_suggest_similar_command_no_match() {
+        let commands = vec!["ls", "cd", "pwd"];
+
+        // Very different command should not return suggestion
+        let result = suggest_similar_command("xyz123", &commands);
+        assert_eq!(result, None);
+    }
+
+    #[test]
+    fn test_suggest_similar_command_multiple_candidates() {
+        let commands = vec!["get", "put", "delete", "rename"];
+
+        // Should return the best match
+        let result = suggest_similar_command("del", &commands);
+        assert_eq!(result, Some("delete".to_string()));
+    }
+
+    #[test]
+    fn test_key_action_equality() {
+        assert_eq!(KeyAction::None, KeyAction::None);
+        assert_eq!(KeyAction::Cancel, KeyAction::Cancel);
+        assert_eq!(KeyAction::Background, KeyAction::Background);
+
+        assert_ne!(KeyAction::None, KeyAction::Cancel);
+        assert_ne!(KeyAction::Cancel, KeyAction::Background);
+    }
 }
