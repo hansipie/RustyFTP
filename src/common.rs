@@ -414,9 +414,11 @@ pub fn execute_lls(parts: &[&str]) -> Result<(), String> {
 
 /// Print help message for FTP commands
 pub fn print_ftp_help() {
+    use owo_colors::OwoColorize;
+
     println!("Available commands:");
     println!("{}", "  Remote commands:".bright_cyan());
-    println!("  help                    - Show this help message");
+    println!("  help [command]          - Show this help message or help for a specific command");
     println!("  ls [-l] [-S|-t] [path]  - List files (use -l for detailed view, -S to sort by size, -t by date)");
     println!("  pwd                     - Print working directory");
     println!("  cd <directory>          - Change directory");
@@ -446,13 +448,25 @@ pub fn print_ftp_help() {
     println!();
     println!("{}", "  Other:".bright_cyan());
     println!("  quit                    - Disconnect and exit");
+    println!();
+    if crate::verbose::is_enabled() {
+        println!("{}", "  VERBOSE MODE ENABLED".bright_green().bold());
+        println!("  Protocol commands and responses are being logged");
+        println!("  [VERBOSE] messages show detailed server communication");
+    } else {
+        println!("{}", "  Tip:".bright_yellow());
+        println!("  Use -v or --verbose flag when starting to see detailed protocol messages");
+        println!("  Example: rustyftp ftp --host server.com --user name -v");
+    }
 }
 
 /// Print help message for SFTP commands
 pub fn print_sftp_help() {
+    use owo_colors::OwoColorize;
+
     println!("Available commands:");
     println!("{}", "  Remote commands:".bright_cyan());
-    println!("  help                    - Show this help message");
+    println!("  help [command]          - Show this help message or help for a specific command");
     println!("  ls [-l] [-S|-t] [path]  - List files (use -l for detailed view, -S to sort by size, -t by date)");
     println!("  pwd                     - Print working directory");
     println!("  cd <directory>          - Change directory");
@@ -483,6 +497,16 @@ pub fn print_sftp_help() {
     println!();
     println!("{}", "  Other:".bright_cyan());
     println!("  quit                    - Disconnect and exit");
+    println!();
+    if crate::verbose::is_enabled() {
+        println!("{}", "  VERBOSE MODE ENABLED".bright_green().bold());
+        println!("  Protocol commands and responses are being logged");
+        println!("  [VERBOSE] messages show detailed server communication");
+    } else {
+        println!("{}", "  Tip:".bright_yellow());
+        println!("  Use -v or --verbose flag when starting to see detailed protocol messages");
+        println!("  Example: rustyftp sftp --host server.com --user name -v");
+    }
 }
 
 use crate::transfer_manager::{TransferManager, format_bytes, format_speed, format_duration};

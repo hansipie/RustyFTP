@@ -21,14 +21,18 @@ use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 /// Reconnect to FTP server (used after transfer cancellation)
 fn reconnect_ftp(host: &str, port: u16, user: &str, password: &str, _secure: bool) -> Result<FtpStream> {
+    verbose_info!("Reconnecting to {}:{}", host, port);
     let mut ftp = FtpStream::connect(format!("{}:{}", host, port))
         .context("Failed to reconnect to FTP server")?;
+    verbose_info!("Connection established, logging in as '{}'", user);
     ftp.login(user, password)
         .context("Failed to login after reconnect")?;
 
     // Set binary mode for all transfers (required for resume and binary files)
+    verbose_cmd!("Setting binary transfer mode");
     ftp.transfer_type(suppaftp::types::FileType::Binary)
         .context("Failed to set binary transfer mode")?;
+    verbose_resp!("Binary mode set");
 
     Ok(ftp)
 }
@@ -74,12 +78,19 @@ macro_rules! ftp_retry {
     }};
 }
 
-pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure: bool) -> Result<()> {
+pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure: bool, verbose: bool) -> Result<()> {
+    // Enable verbose mode if requested
+    if verbose {
+        crate::verbose::enable();
+        verbose_info!("Verbose mode enabled");
+    }
+
     // Display banner
     let protocol = if secure { "FTPS" } else { "FTP" };
     print_banner(protocol, env!("CARGO_PKG_VERSION"));
 
     println!("Connecting to {}:{} via {}...", host, port, protocol);
+    verbose_info!("Initiating {} connection to {}:{}", protocol, host, port);
 
     let mut ftp = reconnect_ftp(host, port, user, password, secure)?;
 
@@ -96,7 +107,9 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
     println!();
 
     // Get initial working directory
+    verbose_cmd!("PWD - Getting current directory");
     let mut current_dir = ftp.pwd().unwrap_or_else(|_| "/".to_string());
+    verbose_resp!("Current directory: {}", current_dir);
 
     // Setup rustyline with completion
     let commands = vec![
@@ -183,8 +196,10 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             }
                         }
 
+                        verbose_cmd!("LIST {}", path_arg.unwrap_or("."));
                         match ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| ftp.list(path_arg)) {
                             Ok(files) => {
+                                verbose_resp!("Received {} entries", files.len());
                                 // Parse file entries
                                 let mut entries: Vec<FileEntry> = files.iter()
                                     .filter_map(|line| FileEntry::parse_ftp_line(line))
@@ -214,8 +229,12 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         }
                     }
                     "pwd" => {
+                        verbose_cmd!("PWD");
                         match ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| ftp.pwd()) {
-                            Ok(path) => println!("{}", path),
+                            Ok(path) => {
+                                verbose_resp!("Current directory: {}", path);
+                                println!("{}", path);
+                            },
                             Err(e) => eprintln!("{}", format!("Error getting current directory: {}", e).red()),
                         }
                     }
@@ -237,10 +256,12 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             }
                         };
                         let target_dir = parts[1].to_string();
+                        verbose_cmd!("CWD {}", target_dir);
                         match ftp_retry!(ftp, &host_str, port, &user_str, &password_str, secure, current_dir, |ftp: &mut FtpStream| ftp.cwd(&target_dir)) {
                             Ok(_) => {
                                 // Update current directory
                                 current_dir = ftp.pwd().unwrap_or_else(|_| current_dir.clone());
+                                verbose_resp!("Changed to directory: {}", current_dir);
                                 println!("{}", format!("Changed directory to {}", current_dir).green());
                                 // Update completion cache with new directory contents
                                 update_cache(&mut ftp);
@@ -273,7 +294,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         }
                     }
                     "get" | "download" => {
-                        validate_args!(parts, 2, "Usage: get <remote_file> [local_file] [&]", 
+                        validate_args!(parts, 2, "Usage: get <remote_file> [local_file] [&]",
                                       "       Add & at the end to run in background");
 
                         let (background, arg_count) = check_background!(parts);
@@ -281,6 +302,8 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
 
                         let remote_file = &parts[1];
                         let local_file = if arg_count > 2 { &parts[2] } else { remote_file };
+
+                        verbose_info!("Downloading '{}' to '{}'", remote_file, local_file);
 
                         if background {
                             // Background transfer
@@ -309,7 +332,12 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             );
                         } else {
                             // Foreground transfer (existing code)
+                            verbose_cmd!("SIZE {}", remote_file);
                             let file_size = ftp.size(remote_file).ok();
+                            if let Some(size) = file_size {
+                                verbose_resp!("File size: {} bytes", size);
+                            }
+                            verbose_cmd!("RETR {}", remote_file);
                             let pb = create_simple_progress_bar(remote_file, file_size.map(|s| s as u64));
 
                             let mut bytes_transferred = 0u64;

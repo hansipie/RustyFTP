@@ -32,21 +32,27 @@ fn resolve_path(current_dir: &str, path: &str) -> String {
 
 /// Reconnect to SFTP server (used after transfer interruption)
 fn reconnect_sftp(host: &str, port: u16, user: &str, password: &str) -> Result<(Session, ssh2::Sftp)> {
+    verbose_info!("Reconnecting to {}:{} via SSH", host, port);
     let tcp = TcpStream::connect(format!("{}:{}", host, port))
         .context("Failed to reconnect to SSH server")?;
 
     let mut sess = Session::new().context("Failed to create SSH session")?;
     sess.set_tcp_stream(tcp);
+    verbose_info!("Performing SSH handshake");
     sess.handshake().context("Failed to perform SSH handshake")?;
 
+    verbose_info!("Authenticating as user '{}'", user);
     sess.userauth_password(user, password)
         .context("Failed to authenticate")?;
 
     if !sess.authenticated() {
         anyhow::bail!("Authentication failed");
     }
+    verbose_resp!("Authentication successful");
 
+    verbose_info!("Opening SFTP subsystem");
     let sftp = sess.sftp().context("Failed to create SFTP session")?;
+    verbose_resp!("SFTP session established");
 
     Ok((sess, sftp))
 }
@@ -100,27 +106,39 @@ macro_rules! sftp_retry {
     }};
 }
 
-pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Result<()> {
+pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str, verbose: bool) -> Result<()> {
+    // Enable verbose mode if requested
+    if verbose {
+        crate::verbose::enable();
+        verbose_info!("Verbose mode enabled");
+    }
+
     // Display banner
     print_banner("SFTP", env!("CARGO_PKG_VERSION"));
 
     println!("Connecting to {}:{} via SFTP...", host, port);
+    verbose_info!("Initiating SSH connection to {}:{}", host, port);
 
     let tcp = TcpStream::connect(format!("{}:{}", host, port))
         .context("Failed to connect to SSH server")?;
 
     let mut sess = Session::new().context("Failed to create SSH session")?;
     sess.set_tcp_stream(tcp);
+    verbose_info!("Performing SSH handshake");
     sess.handshake().context("Failed to perform SSH handshake")?;
 
+    verbose_info!("Authenticating as user '{}'", user);
     sess.userauth_password(user, password)
         .context("Failed to authenticate")?;
 
     if !sess.authenticated() {
         anyhow::bail!("Authentication failed");
     }
+    verbose_resp!("Authentication successful");
 
+    verbose_info!("Opening SFTP subsystem");
     let mut sftp = sess.sftp().context("Failed to create SFTP session")?;
+    verbose_resp!("SFTP session established");
 
     println!("{}", "Connected successfully!".green());
     println!("Type 'help' for available commands");
@@ -135,9 +153,11 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
     let transfer_manager = Arc::new(TransferManager::new());
 
     // Get initial working directory
+    verbose_cmd!("REALPATH - Getting current directory");
     let mut current_dir = sftp.realpath(Path::new("."))
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "/".to_string());
+    verbose_resp!("Current directory: {}", current_dir);
 
     // Setup rustyline with completion
     let commands = vec![
@@ -233,11 +253,13 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             .map(|p| resolve_path(&current_dir, p))
                             .unwrap_or_else(|| current_dir.clone());
 
+                        verbose_cmd!("READDIR {}", target_path);
                         let target_path_copy = target_path.clone();
                         match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
                             sftp.readdir(Path::new(&target_path_copy)).context("Failed to list directory")
                         }) {
                             Ok(files) => {
+                                verbose_resp!("Received {} entries", files.len());
                                 // Convert to FileEntry
                                 let mut entries: Vec<FileEntry> = files.iter()
                                     .filter_map(|(path, stat)| {
@@ -304,6 +326,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         }
                     }
                     "pwd" => {
+                        verbose_info!("Current working directory: {}", current_dir);
                         println!("{}", current_dir);
                     }
                     "cd" => {
@@ -314,6 +337,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         let full_path = resolve_path(&current_dir, &parts[1]);
                         let full_path_copy = full_path.clone();
 
+                        verbose_cmd!("STAT {}", full_path);
                         // Verify the directory exists by trying to stat it
                         match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
                             sftp.stat(Path::new(&full_path_copy)).context("Failed to stat directory")
@@ -321,12 +345,14 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                             Ok(stat) => {
                                 if stat.is_dir() {
                                     let full_path_copy2 = full_path.clone();
+                                    verbose_cmd!("REALPATH {}", full_path);
                                     // Resolve to canonical path
                                     match sftp_retry!(sess, sftp, &host_str, port, &user_str, &password_str, current_dir, |_sess: &Session, sftp: &ssh2::Sftp| {
                                         sftp.realpath(Path::new(&full_path_copy2)).context("Failed to resolve path")
                                     }) {
                                         Ok(resolved) => {
                                             current_dir = resolved.display().to_string();
+                                            verbose_resp!("Changed to directory: {}", current_dir);
                                             println!("{}", format!("Changed directory to {}", current_dir).green());
 
                                             // Update completion cache with new directory contents
@@ -392,6 +418,8 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         let remote_file = &parts[1];
                         let local_file = if arg_count > 2 { &parts[2] } else { remote_file };
 
+                        verbose_info!("Downloading '{}' to '{}'", remote_file, local_file);
+
                         if background {
                             // Background transfer
                             let full_remote_path = resolve_path(&current_dir, remote_file);
@@ -428,11 +456,15 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str) -> Res
                         } else {
                             // Foreground transfer
                             let remote_path = resolve_path(&current_dir, remote_file);
-                            
+
+                            verbose_cmd!("OPEN {}", remote_path);
                             match sftp.open(Path::new(&remote_path)) {
                                 Ok(mut remote) => {
                                     // Get file size for progress bar
                                     let file_size = remote.stat().ok().and_then(|s| s.size);
+                                    if let Some(size) = file_size {
+                                        verbose_resp!("File size: {} bytes", size);
+                                    }
                                     let pb = create_simple_progress_bar(remote_file, file_size);
                                     
                                     match std::fs::File::create(local_file) {

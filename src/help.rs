@@ -294,10 +294,53 @@ pub fn print_ftp_command_help(command: &str) {
             println!("{}", "ALIASES".bold());
             println!("  exit, bye");
         }
+        "verbose" => {
+            println!("{}", "Verbose Mode - Detailed Protocol Logging".bold());
+            println!();
+            println!("{}", "DESCRIPTION".bold());
+            println!("  Verbose mode displays detailed information about FTP/SFTP protocol");
+            println!("  commands and server responses. This is useful for debugging connection");
+            println!("  issues or understanding what's happening behind the scenes.");
+            println!();
+            println!("{}", "ENABLING VERBOSE MODE".bold());
+            println!("  Use the -v or --verbose flag when starting RustyFTP:");
+            println!();
+            println!("  # FTP with verbose mode");
+            println!("  rustyftp ftp --host server.com --user username -v");
+            println!();
+            println!("  # SFTP with verbose mode");
+            println!("  rustyftp sftp --host server.com --user username -v");
+            println!();
+            println!("  # Saved connection with verbose mode");
+            println!("  rustyftp connect myserver -v");
+            println!();
+            println!("{}", "VERBOSE OUTPUT".bold());
+            println!("  {} - General information messages", "[VERBOSE] [INFO]".blue());
+            println!("  {} - Commands sent to server", "[VERBOSE] >>>".cyan());
+            println!("  {} - Responses from server", "[VERBOSE] <<<".yellow());
+            println!("  {} - Error messages", "[VERBOSE] [ERROR]".red());
+            println!();
+            println!("{}", "EXAMPLES OF VERBOSE OUTPUT".bold());
+            println!("  [VERBOSE] [INFO] Initiating FTP connection to server.com:21");
+            println!("  [VERBOSE] >>> Setting binary transfer mode");
+            println!("  [VERBOSE] <<< Binary mode set");
+            println!("  [VERBOSE] >>> PWD");
+            println!("  [VERBOSE] <<< Current directory: /home/user");
+            println!("  [VERBOSE] >>> LIST .");
+            println!("  [VERBOSE] <<< Received 15 entries");
+            println!();
+            println!("{}", "USE CASES".bold());
+            println!("  - Debugging connection issues");
+            println!("  - Understanding server behavior");
+            println!("  - Learning FTP/SFTP protocol details");
+            println!("  - Troubleshooting transfer problems");
+            println!("  - Monitoring command execution");
+        }
         _ => {
             eprintln!("{}", format!("No help available for command: {}", command).yellow());
             println!();
             println!("Type 'help' to see all available commands.");
+            println!("Try 'help verbose' for information about verbose mode.");
         }
     }
 }

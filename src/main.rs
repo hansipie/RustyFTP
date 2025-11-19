@@ -14,6 +14,8 @@ use zeroize::Zeroizing;
 mod command_helpers;
 #[macro_use]
 mod mutex_utils;
+#[macro_use]
+mod verbose;
 mod banner;
 mod bookmarks;
 mod common;
@@ -60,6 +62,10 @@ enum Commands {
         #[arg(short, long)]
         secure: bool,
 
+        /// Enable verbose mode (show detailed protocol messages)
+        #[arg(short, long)]
+        verbose: bool,
+
         /// Print help information
         #[arg(short = '?', long = "help", action = clap::ArgAction::Help)]
         help: Option<bool>,
@@ -79,6 +85,10 @@ enum Commands {
         #[arg(short, long)]
         user: String,
 
+        /// Enable verbose mode (show detailed protocol messages)
+        #[arg(short, long)]
+        verbose: bool,
+
         /// Print help information
         #[arg(short = '?', long = "help", action = clap::ArgAction::Help)]
         help: Option<bool>,
@@ -88,6 +98,10 @@ enum Commands {
     Connect {
         /// Name of the saved connection
         name: String,
+
+        /// Enable verbose mode (show detailed protocol messages)
+        #[arg(short, long)]
+        verbose: bool,
 
         /// Print help information
         #[arg(short = '?', long = "help", action = clap::ArgAction::Help)]
@@ -121,16 +135,17 @@ fn main() -> Result<()> {
             port,
             user,
             secure,
+            verbose,
             help: _,
         } => {
             let password = Zeroizing::new(rpassword::prompt_password("Password: ")?);
-            ftp_client::run_ftp_client(&host, port, &user, &password, secure)?;
+            ftp_client::run_ftp_client(&host, port, &user, &password, secure, verbose)?;
         }
-        Commands::Sftp { host, port, user, help: _ } => {
+        Commands::Sftp { host, port, user, verbose, help: _ } => {
             let password = Zeroizing::new(rpassword::prompt_password("Password: ")?);
-            sftp_client::run_sftp_client(&host, port, &user, &password)?;
+            sftp_client::run_sftp_client(&host, port, &user, &password, verbose)?;
         }
-        Commands::Connect { name, help: _ } => {
+        Commands::Connect { name, verbose, help: _ } => {
             use bookmarks::{ConnectionsConfig, Protocol};
             use owo_colors::OwoColorize;
 
@@ -148,13 +163,13 @@ fn main() -> Result<()> {
 
                 match conn.protocol {
                     Protocol::Ftp => {
-                        ftp_client::run_ftp_client(&conn.host, conn.port, &conn.user, &password, false)?;
+                        ftp_client::run_ftp_client(&conn.host, conn.port, &conn.user, &password, false, verbose)?;
                     }
                     Protocol::Ftps => {
-                        ftp_client::run_ftp_client(&conn.host, conn.port, &conn.user, &password, true)?;
+                        ftp_client::run_ftp_client(&conn.host, conn.port, &conn.user, &password, true, verbose)?;
                     }
                     Protocol::Sftp => {
-                        sftp_client::run_sftp_client(&conn.host, conn.port, &conn.user, &password)?;
+                        sftp_client::run_sftp_client(&conn.host, conn.port, &conn.user, &password, verbose)?;
                     }
                 }
             } else {
