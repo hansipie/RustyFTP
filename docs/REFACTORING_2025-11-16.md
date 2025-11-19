@@ -1,6 +1,9 @@
-# Rapport de Refactoring - RustyFTP
-**Date:** 2025-11-16  
-**Objectif:** Réduire la duplication de code
+# Rapport de Refactoring Phase 1 - RustyFTP (Macros)
+**Date:** 2025-11-16
+**Type:** Refactoring tactique - Macros de validation
+**Objectif:** Réduire la duplication de code via macros
+
+> **Note:** Ce rapport documente la Phase 1 (macros de validation). Pour une analyse complète et un plan d'action stratégique, voir [`refactor_code.md`](refactor_code.md) (2025-11-19).
 
 ## 📊 Résultats
 
@@ -105,6 +108,17 @@ Après:  ████████████████████  95% (Exce
 Le niveau actuel de **10.5% duplication est EXCELLENT** pour un projet gérant deux protocoles distincts (FTP/SFTP) avec des APIs différentes.
 
 La duplication restante est **légitime et acceptable** car elle reflète les différences réelles entre les protocoles.
+
+### 🔮 Prochaines Étapes
+
+Cette phase de refactoring a réduit la duplication **tactique** (validations répétitives). Cependant, une analyse approfondie de novembre 2025 a identifié **~1,500-2,100 lignes de duplication structurelle** restante entre les clients FTP/SFTP.
+
+**Pour aller plus loin:**
+- 📄 Voir **[`refactor_code.md`](refactor_code.md)** pour:
+  - Analyse détaillée des 7 zones de duplication majeures
+  - Plan d'action en 4 phases avec traits et REPL unifié
+  - Effort estimé: 1.5-2 semaines pour ~50% de réduction de code
+  - Roadmap: Phase 1 (command handlers) → Phase 2 (protocol trait) → Phase 3 (REPL unifié) → Phase 4 (transfer handlers)
 
 ---
 
