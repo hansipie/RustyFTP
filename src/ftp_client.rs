@@ -116,7 +116,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
         "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
         "get", "download", "put", "upload", "mget", "mput",
         "delete", "rm", "rename", "mv", "lcd", "lpwd", "lls",
-        "jobs", "cancel", "clear-jobs", "save-connection", "quit", "exit", "bye",
+        "jobs", "cancel", "clear-jobs", "save-connection", "verbose", "quit", "exit", "bye",
     ].into_iter().map(String::from).collect();
 
     let remote_commands = vec!["cd", "get", "download", "delete", "rm", "rename", "mv", "rmdir", "ls", "list"];
@@ -1379,6 +1379,27 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             }
                         }
                     }
+                    "verbose" => {
+                        if parts.len() < 2 {
+                            let status = if crate::verbose::is_enabled() { "on" } else { "off" };
+                            println!("Verbose mode is currently {}", status.bold());
+                            println!("Usage: verbose on|off");
+                        } else {
+                            match parts[1].to_lowercase().as_str() {
+                                "on" | "true" | "1" => {
+                                    crate::verbose::enable();
+                                    println!("{}", "Verbose mode enabled".green());
+                                }
+                                "off" | "false" | "0" => {
+                                    crate::verbose::disable();
+                                    println!("{}", "Verbose mode disabled".green());
+                                }
+                                _ => {
+                                    eprintln!("{}", "Usage: verbose on|off".yellow());
+                                }
+                            }
+                        }
+                    }
                     "quit" | "exit" | "bye" => {
                         println!("{}", "Disconnecting...".yellow());
                         let _ = ftp.quit();
@@ -1390,7 +1411,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             "get", "download", "put", "upload", "mget", "mput",
                             "delete", "rm", "rename", "mv", "lcd", "lpwd", "lls",
                             "jobs", "cancel", "clear-jobs", "save-connection",
-                            "quit", "exit", "bye",
+                            "verbose", "quit", "exit", "bye",
                         ];
                         print_unknown_command(command, AVAILABLE_COMMANDS);
                     }

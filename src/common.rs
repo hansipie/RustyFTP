@@ -447,6 +447,7 @@ pub fn print_ftp_help() {
     println!("  save-connection <name> [desc] - Save current connection for quick access");
     println!();
     println!("{}", "  Other:".bright_cyan());
+    println!("  verbose [on|off]        - Show or toggle verbose mode");
     println!("  quit                    - Disconnect and exit");
     println!();
     if crate::verbose::is_enabled() {
@@ -455,7 +456,7 @@ pub fn print_ftp_help() {
         println!("  [VERBOSE] messages show detailed server communication");
     } else {
         println!("{}", "  Tip:".bright_yellow());
-        println!("  Use -v or --verbose flag when starting to see detailed protocol messages");
+        println!("  Use 'verbose on' or -v flag to see detailed protocol messages");
         println!("  Example: rustyftp ftp --host server.com --user name -v");
     }
 }
@@ -496,6 +497,7 @@ pub fn print_sftp_help() {
     println!("  save-connection <name> [desc] - Save current connection for quick access");
     println!();
     println!("{}", "  Other:".bright_cyan());
+    println!("  verbose [on|off]        - Show or toggle verbose mode");
     println!("  quit                    - Disconnect and exit");
     println!();
     if crate::verbose::is_enabled() {
@@ -504,7 +506,7 @@ pub fn print_sftp_help() {
         println!("  [VERBOSE] messages show detailed server communication");
     } else {
         println!("{}", "  Tip:".bright_yellow());
-        println!("  Use -v or --verbose flag when starting to see detailed protocol messages");
+        println!("  Use 'verbose on' or -v flag to see detailed protocol messages");
         println!("  Example: rustyftp sftp --host server.com --user name -v");
     }
 }

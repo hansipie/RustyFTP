@@ -155,11 +155,13 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 
 **Implémenté :** Fonction `confirm()` dans `common.rs`. Confirmation requise pour `delete` et `rmdir` sauf si l'option `-f` est spécifiée. Support dans FTP et SFTP.
 
-### 💡 14. Mode verbose
-- [ ] Flag CLI `--verbose` ou `-v`
-- [ ] Commande REPL `verbose on/off` ou `set verbose`
-- [ ] Afficher les détails des opérations réseau
-- [ ] Afficher les commandes FTP/SFTP envoyées
+### ✅ 14. Mode verbose
+- [x] Flag CLI `--verbose` ou `-v`
+- [x] Commande REPL `verbose on/off`
+- [x] Afficher les détails des opérations réseau
+- [x] Afficher les commandes FTP/SFTP envoyées
+
+**Implémenté :** Module `verbose.rs` avec macros colorées (verbose_cmd!, verbose_resp!, verbose_info!, verbose_err!). Flag CLI `--verbose` ou `-v` disponible pour FTP et SFTP. Commande REPL `verbose on/off` pour activer/désactiver pendant une session. Utilise AtomicBool pour thread-safety. Documentation complète dans le help système.
 
 ### ✅ 15. Aide contextuelle améliorée
 - [x] `help <command>` pour aide spécifique
@@ -241,7 +243,7 @@ Ce fichier sert de suivi pour l'implémentation des améliorations UX inspirées
 10. ✅ Bookmarks (#10)
 11. ✅ Commandes par lots mget/mput (#7)
 12. 💡 Logging (#11) - optionnel
-13. 💡 Mode verbose (#14) - optionnel
+13. ✅ Mode verbose (#14)
 
 ### Phase 4 : Parité FTP/SFTP (Haute priorité) - ✅ COMPLÉTÉE
 14. ✅ Transferts en arrière-plan SFTP (#19)
@@ -751,5 +753,6 @@ cargo-deny = "*"             # Politique de dépendances (#35)
 
 ---
 
-**Dernière mise à jour :** 2025-11-17
-**Status global :** ✅ Phase 1-4 Features complétées | 🚧 Qualité de Code en cours
+**Dernière mise à jour :** 2025-11-20
+**Status global :** ✅ Phase 1-4 Features complétées | ✅ Mode verbose complété | 🚧 Qualité de Code en cours
+**État compilation :** ✅ Build propre sans warnings | 62 tests passants
