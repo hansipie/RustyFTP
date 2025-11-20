@@ -705,6 +705,98 @@ eprintln!("Tip: Check if the server is running and the port is correct");
 
 ---
 
+## 🔄 Harmonisation FTP/SFTP
+
+**Source :** Comparaison détaillée de `match command.as_str()` (2025-11-20)
+
+### 36. Ajouter support `-r` récursif à `mput` SFTP
+**Priorité :** HAUTE ⭐
+**Problème :** FTP supporte `mput -r <pattern>` pour uploads récursifs, SFTP non
+
+- [ ] Ajouter parsing de l'option `-r` dans `mput` SFTP (`sftp_client.rs:944-1167`)
+- [ ] Importer et utiliser `collect_local_files_recursive()` depuis `common.rs`
+- [ ] Implémenter création des répertoires parents sur le serveur SFTP
+- [ ] Préserver la structure de répertoires comme dans FTP
+- [ ] Tester avec patterns comme `mput -r *.jpg &`
+
+**Impact :** Parité fonctionnelle complète pour les uploads batch
+
+### 37. Ajouter commande `stat` à FTP
+**Priorité :** MOYENNE 🎯
+**Problème :** SFTP a une commande `stat` pour afficher les métadonnées, FTP non
+
+- [ ] Ajouter `stat` dans la liste des commandes FTP
+- [ ] Utiliser `ftp.size()` pour obtenir la taille
+- [ ] Parser la sortie de `LIST` pour obtenir permissions/dates
+- [ ] Alternativement, utiliser commande FTP `STAT` si supportée
+- [ ] Afficher : Type, Taille, Date de modification
+
+**Format attendu :**
+```
+File: document.pdf
+Size: 1234567 bytes
+Type: File
+Modified: 2025-01-15 10:30
+```
+
+### 38. Refactoriser le code commun des commandes
+**Priorité :** HAUTE ⭐
+**Problème :** Code identique dupliqué entre FTP et SFTP pour plusieurs commandes
+
+**Commandes à extraire dans `common.rs` :**
+- [ ] `lcd` - déjà partiellement fait via `execute_lcd()`
+- [ ] `lpwd` - déjà partiellement fait via `execute_lpwd()`
+- [ ] `lls` - déjà partiellement fait via `execute_lls()`
+- [ ] `jobs` - logique identique via `print_jobs()`
+- [ ] `cancel` - logique identique
+- [ ] `clear-jobs` - logique identique
+- [ ] `verbose` - logique identique
+- [ ] `help` (sans argument) - différent mais similaire
+
+**Actions :**
+- [ ] Créer `execute_jobs()` dans `common.rs`
+- [ ] Créer `execute_cancel()` dans `common.rs`
+- [ ] Créer `execute_clear_jobs()` dans `common.rs`
+- [ ] Créer `execute_verbose()` dans `common.rs`
+- [ ] Remplacer le code dupliqué par appels aux fonctions communes
+
+**Impact estimé :** Réduction de ~200-300 lignes de code dupliqué
+
+### 39. Harmoniser la résolution de chemins FTP
+**Priorité :** MOYENNE 🎯
+**Problème :** SFTP utilise `resolve_path()` pour gérer chemins relatifs/absolus, FTP non
+
+- [ ] Créer fonction `resolve_path()` générique dans `common.rs`
+- [ ] Adapter pour FTP (gestion du `/` comme séparateur)
+- [ ] Appliquer à toutes les commandes FTP qui prennent un chemin
+  - [ ] `ls`
+  - [ ] `cd`
+  - [ ] `get`/`put`
+  - [ ] `delete`/`rm`
+  - [ ] `mkdir`/`rmdir`
+  - [ ] `rename`/`mv`
+
+**Signature proposée :**
+```rust
+pub fn resolve_path(current_dir: &str, path: &str) -> String {
+    if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("{}/{}", current_dir.trim_end_matches('/'), path)
+    }
+}
+```
+
+### 40. Harmoniser la reconnexion après annulation
+**Priorité :** BASSE 💡
+**Problème :** FTP reconnecte systématiquement après cancel/background, SFTP non
+
+- [ ] Analyser si reconnexion nécessaire pour SFTP après annulation
+- [ ] Si oui, implémenter `reconnect_sftp()` après chaque annulation
+- [ ] Documenter la différence de comportement si intentionnelle
+
+---
+
 ## 📊 Métriques de Qualité
 
 ### État Actuel (2025-11-17)

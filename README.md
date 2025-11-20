@@ -236,7 +236,7 @@ RustyFTP follows a modular design with protocol-specific implementations:
 - **sftp_client.rs** - SFTP client implementation
 - **transfer_manager.rs** - Background transfer management
 
-For detailed technical documentation, see [docs/README.md](docs/README.md).
+For detailed technical documentation, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Dependencies
 
@@ -317,7 +317,7 @@ RustyFTP/
 
 ## Documentation
 
-- [Technical Documentation](docs/README.md) - Detailed architecture and development guide
+- [Technical Documentation](docs/ARCHITECTURE.md) - Detailed architecture and development guide
 - [Background Transfers](docs/background-transfers.md) - Transfer management guide
 - [Feature Roadmap](TODO.md) - Planned features and improvements
 
@@ -331,7 +331,7 @@ Contributions are welcome! Please follow these steps:
 4. Update relevant documentation
 5. Submit a pull request
 
-For detailed contribution guidelines, see [docs/README.md](docs/README.md).
+For detailed contribution guidelines, see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ## License
 
