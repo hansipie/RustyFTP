@@ -1,54 +1,54 @@
-[Mise à jour — 2025-11-16]
-- FTP: transferts en arrière-plan via '&' SANS barre de progression; suivre avec 'jobs'; annuler avec 'cancel <id>'.
-- FTP: transferts au premier plan gardent les barres et l'annulation ESC/Ctrl+B.
-- SFTP: transferts en arrière-plan non pris en charge (parité à venir).
+[Update — 2025-11-16]
+- FTP: background transfers via '&' WITHOUT progress bar; track with 'jobs'; cancel with 'cancel <id>'.
+- FTP: foreground transfers keep progress bars and ESC/Ctrl+B cancellation.
+- SFTP: background transfers not yet supported (parity coming soon).
 
 # Background Transfer Management
 
-RustyFTP supporte maintenant la gestion des transferts en arrière-plan, permettant de télécharger/uploader des fichiers sans bloquer l'interface REPL.
+RustyFTP now supports background transfer management, allowing you to download/upload files without blocking the REPL interface.
 
-## Vue d'ensemble
+## Overview
 
-Le système de gestion des transferts en arrière-plan est inspiré de l'UX de Claude Code et offre:
+The background transfer management system is inspired by Claude Code's UX and offers:
 
-- **Transferts non-bloquants**: Les transferts s'exécutent en arrière-plan sans bloquer le REPL
-- **Suivi des transferts**: Chaque transfert reçoit un ID unique pour un suivi facile
-- **Historique**: Les transferts complétés sont conservés dans l'historique
-- **Annulation**: Possibilité d'annuler les transferts en cours
-- **Informations détaillées**: Visualisation du progrès, vitesse, ETA, etc.
+- **Non-blocking transfers**: Transfers run in the background without blocking the REPL
+- **Transfer tracking**: Each transfer receives a unique ID for easy tracking
+- **History**: Completed transfers are kept in history
+- **Cancellation**: Ability to cancel transfers in progress
+- **Detailed information**: View progress, speed, ETA, etc.
 
 ## Architecture
 
-### Composants principaux
+### Main Components
 
 #### `TransferManager`
-Le gestionnaire central qui:
-- Crée et suit les transferts actifs
-- Maintient un historique des transferts complétés
-- Attribue des IDs uniques à chaque transfert
-- Permet l'annulation des transferts
+The central manager that:
+- Creates and tracks active transfers
+- Maintains a history of completed transfers
+- Assigns unique IDs to each transfer
+- Allows transfer cancellation
 
 #### `TransferTask`
-Représente un transfert individuel avec:
-- ID unique
-- Nom et chemin du fichier (local et distant)
+Represents an individual transfer with:
+- Unique ID
+- File name and path (local and remote)
 - Direction (Upload/Download)
-- État (Running, Completed, Failed, Cancelled)
-- Informations de progrès (bytes transférés, vitesse, ETA)
-- Timestamps (début, fin)
-- Messages d'erreur éventuels
+- State (Running, Completed, Failed, Cancelled)
+- Progress information (bytes transferred, speed, ETA)
+- Timestamps (start, end)
+- Error messages if any
 
 #### `ProgressInfo`
-Suivi de la progression:
-- Bytes transférés / total
-- Calcul automatique du pourcentage
-- Calcul de la vitesse de transfert
-- Estimation du temps restant (ETA)
+Progress tracking:
+- Bytes transferred / total
+- Automatic percentage calculation
+- Transfer speed calculation
+- Estimated time remaining (ETA)
 
-## Commandes disponibles
+## Available Commands
 
 ### `jobs`
-Liste tous les transferts (actifs et récents)
+List all transfers (active and recent)
 
 ```
 ftp> jobs
@@ -65,7 +65,7 @@ ID   STATUS       TYPE       FILE                           SIZE            PROG
 ```
 
 ### `jobs <id>`
-Affiche des informations détaillées sur un transfert spécifique
+Display detailed information about a specific transfer
 
 ```
 ftp> jobs 1
@@ -88,7 +88,7 @@ Transfer #1
 ```
 
 ### `cancel <id>`
-Annule un transfert en cours
+Cancel a transfer in progress
 
 ```
 ftp> cancel 1
@@ -96,42 +96,42 @@ Cancelled transfer #1
 ```
 
 ### `clear-jobs`
-Nettoie l'historique des transferts complétés/échoués
+Clear the history of completed/failed transfers
 
 ```
 ftp> clear-jobs
 Cleared 5 completed transfers from history
 ```
 
-## États des transferts
+## Transfer States
 
 ### Running (Cyan)
-Le transfert est en cours d'exécution
+The transfer is currently executing
 
 ### Completed (Green)
-Le transfert s'est terminé avec succès
+The transfer completed successfully
 
 ### Failed (Red)
-Le transfert a échoué (avec message d'erreur)
+The transfer failed (with error message)
 
 ### Cancelled (Yellow)
-Le transfert a été annulé par l'utilisateur
+The transfer was cancelled by the user
 
-## Détails techniques
+## Technical Details
 
 ### Thread Safety
-- Utilisation d'`Arc<Mutex<>>` pour le partage sécurisé entre threads
-- `AtomicBool` pour les drapeaux d'annulation
-- `AtomicUsize` pour la génération d'IDs uniques
+- Use of `Arc<Mutex<>>` for safe sharing between threads
+- `AtomicBool` for cancellation flags
+- `AtomicUsize` for unique ID generation
 
-### Gestion de la mémoire
-- Historique limité aux 50 derniers transferts par défaut
-- Auto-nettoyage des anciens transferts
-- Possibilité de nettoyer manuellement avec `clear-jobs`
+### Memory Management
+- History limited to the last 50 transfers by default
+- Auto-cleanup of old transfers
+- Manual cleanup available with `clear-jobs`
 
-### Calculs de performance
+### Performance Calculations
 
-#### Vitesse de transfert
+#### Transfer Speed
 ```rust
 speed = bytes_transferred / elapsed_time_seconds
 ```
@@ -142,80 +142,80 @@ remaining_bytes = total_bytes - bytes_transferred
 eta_seconds = remaining_bytes / speed
 ```
 
-#### Pourcentage
+#### Percentage
 ```rust
 percent = (bytes_transferred / total_bytes) * 100
 ```
 
-## Formatage des données
+## Data Formatting
 
-### Tailles de fichiers
-Affichage automatique en unités appropriées:
+### File Sizes
+Automatic display in appropriate units:
 - < 1024 bytes: "500 B"
 - < 1 MB: "750.50 KB"
 - < 1 GB: "500.25 MB"
 - >= 1 GB: "1.50 GB"
 
-### Vitesse de transfert
+### Transfer Speed
 Format: `{size}/s`
-Exemple: "5.20 MB/s"
+Example: "5.20 MB/s"
 
-### Durée
-Format adaptatif:
+### Duration
+Adaptive format:
 - < 60s: "45s"
 - < 1h: "5m 23s"
 - >= 1h: "1h 23m 45s"
 
-### Barres de progression
+### Progress Bars
 
-#### Liste des transferts (20 caractères)
+#### Transfer List (20 characters)
 ```
 [████████████░░░░░░░░] 60%
 ```
 
-#### Détails d'un transfert (40 caractères)
+#### Transfer Details (40 characters)
 ```
 [████████████████████████░░░░░░░░░░░░░░░░] 60%
 ```
 
-## Fonctionnalités à venir
+## Upcoming Features
 
-### Phase suivante (TODO)
-1. **Exécution réelle en arrière-plan**:
-   - Syntaxe `get <file> &` pour lancer un transfert en arrière-plan
-   - Thread séparé pour chaque transfert
-   - Non-blocage du REPL pendant les transferts
+### Next Phase (TODO)
+1. **Real Background Execution**:
+   - Syntax `get <file> &` to launch a background transfer
+   - Separate thread for each transfer
+   - Non-blocking REPL during transfers
 
-2. **Transferts multiples simultanés**:
-   - Support de plusieurs téléchargements en parallèle
-   - Limitation configurable du nombre de transferts simultanés
+2. **Multiple Simultaneous Transfers**:
+   - Support for multiple parallel downloads
+   - Configurable limit on concurrent transfers
 
-3. **Reprise de transferts**:
-   - Sauvegarde de l'état des transferts interrompus
-   - Commande `resume <id>` pour reprendre un transfert
+3. **Transfer Resume**:
+   - Saving state of interrupted transfers
+   - `resume <id>` command to resume a transfer
 
-4. **Persistance**:
-   - Sauvegarde de l'historique sur disque
-   - Conservation entre les sessions
+4. **Persistence**:
+   - Saving history to disk
+   - Preservation between sessions
 
-5. **Améliorations UI**:
-   - Menu interactif pour naviguer dans les transferts (style `/bashes` de Claude Code)
-   - Touches fléchées pour navigation
-   - Touches rapides (K pour kill, R pour retry, etc.)
+5. **UI Improvements**:
+   - Interactive menu to navigate transfers (Claude Code `/bashes` style)
+   - Arrow key navigation
+   - Quick keys (K for kill, R for retry, etc.)
 
-## Exemples d'utilisation
+## Usage Examples
 
-### Scénario 1: Téléchargement simple avec suivi
+### Scenario 1: Simple Download with Tracking
 ```bash
 ftp> get large-file.zip
 Downloading large-file.zip [████████░░] 80% | 400MB/500MB | 5.2MB/s | ETA: 19s
-# Appuyer sur ESC pour annuler
+# Press ESC to cancel
 
 ftp> jobs
-# Voir le statut du transfert
+# View transfer status
 ```
 
-### Scénario 2: Transferts multiples (futur)
+### Scenario 2: Multiple Transfers (future)
 ```bash
 ftp> get file1.zip &
 Started background transfer #1 (file1.zip)
@@ -224,42 +224,42 @@ ftp> get file2.zip &
 Started background transfer #2 (file2.zip)
 
 ftp> jobs
-# Voir les deux transferts en cours
+# View both transfers in progress
 
 ftp> cancel 1
-# Annuler le premier transfert
+# Cancel the first transfer
 ```
 
-### Scénario 3: Suivi détaillé
+### Scenario 3: Detailed Tracking
 ```bash
 ftp> jobs 1
-# Voir toutes les infos du transfert #1
+# View all info for transfer #1
 
 ftp> jobs
-# Liste générale
+# General list
 
 ftp> clear-jobs
-# Nettoyer l'historique
+# Clean up history
 ```
 
-## Notes de développement
+## Development Notes
 
-### Intégration avec les clients FTP/SFTP
-Le `TransferManager` est créé lors de l'initialisation de chaque client et est accessible tout au long de la session REPL.
+### Integration with FTP/SFTP Clients
+The `TransferManager` is created during initialization of each client and is accessible throughout the REPL session.
 
-### Code commun
-Les fonctions d'affichage (`print_jobs`, `print_job_details`) sont dans le module `common` pour être partagées entre FTP et SFTP.
+### Common Code
+Display functions (`print_jobs`, `print_job_details`) are in the `common` module to be shared between FTP and SFTP.
 
-### Extensibilité
-L'architecture permet d'ajouter facilement:
-- De nouveaux états de transfert
-- Des métriques supplémentaires
-- Des options de configuration
-- Des notifications d'événements
+### Extensibility
+The architecture allows easy addition of:
+- New transfer states
+- Additional metrics
+- Configuration options
+- Event notifications
 
-## Références
+## References
 
 - [Claude Code Background Tasks Documentation](https://code.claude.com/docs)
 - [CLI Progress Indicators Best Practices](https://clig.dev/)
-- [indicatif crate](https://docs.rs/indicatif/) - utilisé pour les barres de progression
-- [crossterm crate](https://docs.rs/crossterm/) - utilisé pour la détection des touches
+- [indicatif crate](https://docs.rs/indicatif/) - used for progress bars
+- [crossterm crate](https://docs.rs/crossterm/) - used for key detection

@@ -1,100 +1,100 @@
-# Plan de Refactoring Final - RustyFTP
-## Stratégie Hybride Optimale
+# Final Refactoring Plan - RustyFTP
+## Optimal Hybrid Strategy
 
 **Date:** 2025-11-19
-**Statut:** Planification - Prêt pour implémentation
-**Basé sur:** Synthèse de 4 rapports d'analyse
+**Status:** Planning - Ready for implementation
+**Based on:** Synthesis of 4 analysis reports
 
-> **Note:** Ce plan combine le meilleur de `refactor_code.md`, `refactor_claude.md`, `refactor_gemini.md`, et les résultats de `REFACTORING_2025-11-16_macros.md`.
-
----
-
-## 📊 Contexte et Objectifs
-
-### État Actuel
-- **Duplication de code:** ~10.5% après Phase 0 (macros)
-- **Duplication structurelle restante:** ~1,500-2,100 lignes
-- **Modules affectés:** `ftp_client.rs` (1,420 lignes), `sftp_client.rs` (1,376 lignes), `ftp_transfer.rs` (640 lignes), `sftp_transfer.rs` (617 lignes)
-
-### Objectifs du Refactoring
-- 🎯 **Réduire la duplication de ~50%** dans les modules clients
-- 🎯 **Éliminer ~2,000 lignes** de code dupliqué
-- 🎯 **Améliorer la maintenabilité** avec une architecture claire
-- 🎯 **Faciliter l'ajout de nouveaux protocoles**
-- 🎯 **Maintenir 100% de parité fonctionnelle**
-
-### Métriques de Succès
-- ✅ Duplication < 5% dans modules clients
-- ✅ Aucune régression fonctionnelle
-- ✅ Tous les tests passent
-- ✅ Temps de compilation acceptable (< +20%)
+> **Note:** This plan combines the best of `refactor_code.md`, `refactor_claude.md`, `refactor_gemini.md`, and the results of `REFACTORING_2025-11-16_macros.md`.
 
 ---
 
-## 🗺️ Vue d'Ensemble du Plan
+## 📊 Context and Objectives
 
-| Phase | Nom | Durée | Impact | Risque | Priorité |
-|-------|-----|-------|--------|--------|----------|
-| **0** | Macros de validation | ✅ **Fait** | -40 lignes | FAIBLE | - |
-| **1** | Command handlers | 2-3h | ~200 lignes | FAIBLE | ⭐⭐⭐⭐⭐ |
-| **2** | Protocol trait | 1-2j | Fondation | MOYEN | ⭐⭐⭐⭐ |
-| **3** | Transfer protocol | 2-3j | ~700 lignes | MOYEN | ⭐⭐⭐ |
-| **4** | REPL unifié | 3-5j | ~1,000 lignes | ÉLEVÉ | ⭐⭐ |
-| **TOTAL** | | **2-3 sem** | **~2,000 lignes** | Variable | - |
+### Current State
+- **Code duplication:** ~10.5% after Phase 0 (macros)
+- **Remaining structural duplication:** ~1,500-2,100 lines
+- **Affected modules:** `ftp_client.rs` (1,420 lines), `sftp_client.rs` (1,376 lines), `ftp_transfer.rs` (640 lines), `sftp_transfer.rs` (617 lines)
 
-### Philosophie du Plan
+### Refactoring Objectives
+- 🎯 **Reduce duplication by ~50%** in client modules
+- 🎯 **Eliminate ~2,000 lines** of duplicated code
+- 🎯 **Improve maintainability** with clear architecture
+- 🎯 **Facilitate adding new protocols**
+- 🎯 **Maintain 100% functional parity**
 
-1. **Gains rapides d'abord** - Phase 1 apporte des résultats immédiats
-2. **Fondation solide** - Phase 2 pose les bases architecturales
-3. **Isolation d'abord** - Phase 3 avant Phase 4 (transferts moins couplés que REPL)
-4. **Incrémental** - Chaque phase est testable et déployable indépendamment
-5. **Réversible** - Possibilité de s'arrêter à tout moment
+### Success Metrics
+- ✅ Duplication < 5% in client modules
+- ✅ No functional regression
+- ✅ All tests pass
+- ✅ Acceptable compilation time (< +20%)
 
 ---
 
-## ✅ Phase 0: Macros de Validation (COMPLÉTÉ)
+## 🗺️ Plan Overview
 
-**Statut:** ✅ Implémenté le 2025-11-16
-**Rapport:** `REFACTORING_2025-11-16_macros.md`
+| Phase | Name | Duration | Impact | Risk | Priority |
+|-------|------|----------|--------|------|----------|
+| **0** | Validation macros | ✅ **Done** | -40 lines | LOW | - |
+| **1** | Command handlers | 2-3h | ~200 lines | LOW | ⭐⭐⭐⭐⭐ |
+| **2** | Protocol trait | 1-2d | Foundation | MEDIUM | ⭐⭐⭐⭐ |
+| **3** | Transfer protocol | 2-3d | ~700 lines | MEDIUM | ⭐⭐⭐ |
+| **4** | Unified REPL | 3-5d | ~1,000 lines | HIGH | ⭐⭐ |
+| **TOTAL** | | **2-3 weeks** | **~2,000 lines** | Variable | - |
 
-### Résultats
-- **Fichier créé:** `src/command_helpers.rs` (28 lignes)
+### Plan Philosophy
+
+1. **Quick wins first** - Phase 1 delivers immediate results
+2. **Solid foundation** - Phase 2 lays architectural groundwork
+3. **Isolation first** - Phase 3 before Phase 4 (transfers less coupled than REPL)
+4. **Incremental** - Each phase is testable and deployable independently
+5. **Reversible** - Ability to stop at any time
+
+---
+
+## ✅ Phase 0: Validation Macros (COMPLETED)
+
+**Status:** ✅ Implemented on 2025-11-16
+**Report:** `REFACTORING_2025-11-16_macros.md`
+
+### Results
+- **File created:** `src/command_helpers.rs` (28 lines)
 - **Macros:** `validate_args!`, `check_background!`
-- **Réduction:** 19.1% → 10.5% duplication (-40 lignes)
-- **Compilation:** ✅ Sans erreurs ni warnings
+- **Reduction:** 19.1% → 10.5% duplication (-40 lines)
+- **Compilation:** ✅ No errors or warnings
 
-### Bénéfices
-- ✅ Code de validation cohérent
-- ✅ Réduction du "bruit" avant refactoring structurel
-- ✅ Aucune régression
+### Benefits
+- ✅ Consistent validation code
+- ✅ Reduced "noise" before structural refactoring
+- ✅ No regression
 
 ---
 
-## ⭐ Phase 1: Extraction Command Handlers
+## ⭐ Phase 1: Extract Command Handlers
 
-**Durée:** 2-3 heures
-**Impact:** ~200 lignes éliminées
-**Risque:** FAIBLE
-**Priorité:** ⭐⭐⭐⭐⭐ (HAUTE - Gains rapides)
+**Duration:** 2-3 hours
+**Impact:** ~200 lines eliminated
+**Risk:** LOW
+**Priority:** ⭐⭐⭐⭐⭐ (HIGH - Quick wins)
 
-### Objectif
+### Objective
 
-Extraire les gestionnaires de commandes identiques dans un module partagé pour éliminer la duplication 100% identique entre FTP et SFTP.
+Extract identical command handlers into a shared module to eliminate 100% identical duplication between FTP and SFTP.
 
-### Commandes à Extraire
+### Commands to Extract
 
-#### Commandes 100% Identiques
-- `jobs` - Affichage et détails des tâches de transfert
-- `cancel` - Annulation d'un transfert
-- `clear-jobs` - Nettoyage de l'historique
-- `save-connection` - Sauvegarde de connexion (avec paramètre protocole)
-- `quit` / `exit` / `bye` - Sortie du REPL
+#### 100% Identical Commands
+- `jobs` - Display and details of transfer tasks
+- `cancel` - Cancel a transfer
+- `clear-jobs` - Clean up history
+- `save-connection` - Save connection (with protocol parameter)
+- `quit` / `exit` / `bye` - Exit REPL
 
-### Implémentation
+### Implementation
 
-#### 1.1 Créer le Module
+#### 1.1 Create the Module
 
-**Fichier:** `src/command_handlers.rs`
+**File:** `src/command_handlers.rs`
 
 ```rust
 use std::sync::Arc;
@@ -103,8 +103,8 @@ use crate::transfer_manager::TransferManager;
 use crate::bookmarks::{Protocol, save_bookmark};
 use crate::common::{print_jobs, print_job_details};
 
-/// Gère la commande 'jobs [transfer_id]'
-/// Affiche la liste des transferts ou les détails d'un transfert spécifique
+/// Handles the 'jobs [transfer_id]' command
+/// Displays the list of transfers or details of a specific transfer
 pub fn handle_jobs(parts: &[String], transfer_manager: &Arc<TransferManager>) {
     if parts.len() == 1 {
         print_jobs(transfer_manager);
@@ -119,8 +119,8 @@ pub fn handle_jobs(parts: &[String], transfer_manager: &Arc<TransferManager>) {
     }
 }
 
-/// Gère la commande 'cancel <transfer_id>'
-/// Annule un transfert en arrière-plan
+/// Handles the 'cancel <transfer_id>' command
+/// Cancels a background transfer
 pub fn handle_cancel(parts: &[String], transfer_manager: &Arc<TransferManager>) {
     if parts.len() != 2 {
         eprintln!("{}", "Usage: cancel <transfer_id>".red());
@@ -135,15 +135,15 @@ pub fn handle_cancel(parts: &[String], transfer_manager: &Arc<TransferManager>) 
     }
 }
 
-/// Gère la commande 'clear-jobs'
-/// Nettoie l'historique des transferts terminés
+/// Handles the 'clear-jobs' command
+/// Cleans up the history of completed transfers
 pub fn handle_clear_jobs(transfer_manager: &Arc<TransferManager>) {
     transfer_manager.clear_completed();
     println!("{}", "Completed jobs cleared".green());
 }
 
-/// Gère la commande 'save-connection <alias>'
-/// Sauvegarde une connexion dans les bookmarks
+/// Handles the 'save-connection <alias>' command
+/// Saves a connection to bookmarks
 pub fn handle_save_connection(
     parts: &[String],
     host: &str,
@@ -166,25 +166,25 @@ pub fn handle_save_connection(
     Ok(())
 }
 
-/// Gère les commandes de sortie (quit, exit, bye)
-/// Retourne true pour indiquer qu'il faut quitter le REPL
+/// Handles exit commands (quit, exit, bye)
+/// Returns true to indicate REPL should exit
 pub fn handle_quit() -> bool {
     println!("{}", "Goodbye!".cyan());
-    true // Signal pour sortir de la boucle REPL
+    true // Signal to exit REPL loop
 }
 ```
 
-#### 1.2 Déclarer le Module
+#### 1.2 Declare the Module
 
-**Dans:** `src/main.rs` ou `src/lib.rs`
+**In:** `src/main.rs` or `src/lib.rs`
 
 ```rust
 mod command_handlers;
 ```
 
-#### 1.3 Utiliser dans les Clients
+#### 1.3 Use in Clients
 
-**Dans:** `src/ftp_client.rs` et `src/sftp_client.rs`
+**In:** `src/ftp_client.rs` and `src/sftp_client.rs`
 
 ```rust
 use crate::command_handlers::{
@@ -192,7 +192,7 @@ use crate::command_handlers::{
     handle_save_connection, handle_quit
 };
 
-// Dans la boucle REPL, remplacer:
+// In the REPL loop, replace:
 
 "jobs" => {
     handle_jobs(&parts, &transfer_manager);
@@ -208,7 +208,7 @@ use crate::command_handlers::{
 
 "save-connection" => {
     if let Err(e) = handle_save_connection(
-        &parts, &host, port, &user, Protocol::Ftp  // ou Protocol::Sftp
+        &parts, &host, port, &user, Protocol::Ftp  // or Protocol::Sftp
     ) {
         eprintln!("{}", format!("Error: {}", e).red());
     }
@@ -221,79 +221,79 @@ use crate::command_handlers::{
 }
 ```
 
-### Tests de Validation
+### Validation Tests
 
 ```bash
-# Compiler et vérifier
+# Compile and verify
 cargo build
 
-# Tests unitaires (à ajouter)
+# Unit tests (to be added)
 cargo test command_handlers
 
-# Tests manuels
+# Manual tests
 cargo run -- ftp --host test.rebex.net --user demo
-# Tester: jobs, cancel, save-connection, quit
+# Test: jobs, cancel, save-connection, quit
 ```
 
-### Checklist Phase 1
+### Phase 1 Checklist
 
-- [ ] Créer `src/command_handlers.rs`
-- [ ] Implémenter les 5 fonctions handler
-- [ ] Déclarer le module dans `main.rs`
-- [ ] Importer dans `ftp_client.rs`
-- [ ] Importer dans `sftp_client.rs`
-- [ ] Supprimer code dupliqué dans les deux clients
-- [ ] Compiler sans erreurs
-- [ ] Tester chaque commande (FTP et SFTP)
+- [ ] Create `src/command_handlers.rs`
+- [ ] Implement 5 handler functions
+- [ ] Declare module in `main.rs`
+- [ ] Import in `ftp_client.rs`
+- [ ] Import in `sftp_client.rs`
+- [ ] Remove duplicated code from both clients
+- [ ] Compile without errors
+- [ ] Test each command (FTP and SFTP)
 - [ ] Commit: "refactor: extract shared command handlers"
 
-### Résultats Attendus
+### Expected Results
 
-- ✅ ~100 lignes éliminées dans `ftp_client.rs`
-- ✅ ~100 lignes éliminées dans `sftp_client.rs`
-- ✅ +~80 lignes dans `command_handlers.rs`
-- ✅ **Net: -120 lignes**
-- ✅ Meilleure testabilité (fonctions isolées)
+- ✅ ~100 lines eliminated in `ftp_client.rs`
+- ✅ ~100 lines eliminated in `sftp_client.rs`
+- ✅ +~80 lines in `command_handlers.rs`
+- ✅ **Net: -120 lines**
+- ✅ Better testability (isolated functions)
 
 ---
 
-## ⭐⭐ Phase 2: Protocol Trait (Fondation)
+## ⭐⭐ Phase 2: Protocol Trait (Foundation)
 
-**Durée:** 1-2 jours
-**Impact:** Fondation pour Phases 3 & 4
-**Risque:** MOYEN
-**Priorité:** ⭐⭐⭐⭐ (HAUTE - Architecture)
+**Duration:** 1-2 days
+**Impact:** Foundation for Phases 3 & 4
+**Risk:** MEDIUM
+**Priority:** ⭐⭐⭐⭐ (HIGH - Architecture)
 
-### Objectif
+### Objective
 
-Créer une abstraction de protocole pour unifier les opérations FTP et SFTP, permettant l'écriture de code générique.
+Create a protocol abstraction to unify FTP and SFTP operations, enabling generic code.
 
 ### Architecture
 
-Inspirée de `refactor_claude.md` avec types associés pour flexibilité et gestion d'erreurs robuste.
+Inspired by `refactor_claude.md` with associated types for flexibility and robust error handling.
 
-#### 2.1 Créer le Trait Principal
+#### 2.1 Create the Main Trait
 
-**Fichier:** `src/protocol.rs`
+**File:** `src/protocol.rs`
 
 ```rust
 use std::error::Error;
 use crate::listing::FileEntry;
 
-/// Trait principal pour abstraire les opérations de protocole (FTP, SFTP, etc.)
+/// Main trait to abstract protocol operations (FTP, SFTP, etc.)
 ///
-/// Ce trait permet d'écrire du code générique qui fonctionne avec n'importe quel
-/// protocole de transfert de fichiers.
+/// This trait allows writing generic code that works with any
+/// file transfer protocol.
 pub trait ProtocolClient: Send + Sync {
-    /// Type d'erreur spécifique au protocole
+    /// Protocol-specific error type
     type Error: Error + Send + Sync + 'static;
 
-    /// Type de connexion/session
+    /// Connection/session type
     type Connection: Send;
 
-    // === Gestion de connexion ===
+    // === Connection management ===
 
-    /// Établit une nouvelle connexion
+    /// Establishes a new connection
     fn connect(
         host: &str,
         port: u16,
@@ -301,7 +301,7 @@ pub trait ProtocolClient: Send + Sync {
         password: &str,
     ) -> Result<Self::Connection, Self::Error>;
 
-    /// Tente de reconnecter après une erreur de connexion
+    /// Attempts to reconnect after a connection error
     fn reconnect(
         &mut self,
         conn: &mut Self::Connection,
@@ -311,57 +311,57 @@ pub trait ProtocolClient: Send + Sync {
         password: &str,
     ) -> Result<(), Self::Error>;
 
-    /// Détermine si une erreur est liée à la connexion
+    /// Determines if an error is connection-related
     fn is_connection_error(error: &Self::Error) -> bool;
 
-    // === Navigation de répertoires ===
+    // === Directory navigation ===
 
-    /// Liste le contenu d'un répertoire
+    /// Lists directory contents
     fn list_directory(
         &mut self,
         conn: &mut Self::Connection,
         path: Option<&str>,
     ) -> Result<Vec<FileEntry>, Self::Error>;
 
-    /// Retourne le répertoire de travail actuel
+    /// Returns current working directory
     fn get_current_directory(
         &mut self,
         conn: &mut Self::Connection,
     ) -> Result<String, Self::Error>;
 
-    /// Change le répertoire de travail
+    /// Changes working directory
     fn change_directory(
         &mut self,
         conn: &mut Self::Connection,
         path: &str,
     ) -> Result<(), Self::Error>;
 
-    // === Opérations sur répertoires ===
+    // === Directory operations ===
 
-    /// Crée un nouveau répertoire
+    /// Creates a new directory
     fn create_directory(
         &mut self,
         conn: &mut Self::Connection,
         path: &str,
     ) -> Result<(), Self::Error>;
 
-    /// Supprime un répertoire
+    /// Removes a directory
     fn remove_directory(
         &mut self,
         conn: &mut Self::Connection,
         path: &str,
     ) -> Result<(), Self::Error>;
 
-    // === Opérations sur fichiers ===
+    // === File operations ===
 
-    /// Supprime un fichier
+    /// Deletes a file
     fn delete_file(
         &mut self,
         conn: &mut Self::Connection,
         path: &str,
     ) -> Result<(), Self::Error>;
 
-    /// Renomme un fichier ou répertoire
+    /// Renames a file or directory
     fn rename(
         &mut self,
         conn: &mut Self::Connection,
@@ -369,7 +369,7 @@ pub trait ProtocolClient: Send + Sync {
         to: &str,
     ) -> Result<(), Self::Error>;
 
-    /// Retourne la taille d'un fichier distant
+    /// Returns size of a remote file
     fn get_file_size(
         &mut self,
         conn: &mut Self::Connection,
@@ -378,16 +378,16 @@ pub trait ProtocolClient: Send + Sync {
 }
 ```
 
-#### 2.2 Implémenter pour FTP
+#### 2.2 Implement for FTP
 
-**Fichier:** `src/protocol/ftp.rs`
+**File:** `src/protocol/ftp.rs`
 
 ```rust
 use suppaftp::{FtpStream, FtpError};
 use crate::protocol::ProtocolClient;
 use crate::listing::{FileEntry, parse_ftp_line};
 
-/// Client FTP/FTPS
+/// FTP/FTPS client
 pub struct FtpClient {
     secure: bool,
 }
@@ -410,7 +410,7 @@ impl ProtocolClient for FtpClient {
     ) -> Result<Self::Connection, Self::Error> {
         let mut ftp = FtpStream::connect(format!("{}:{}", host, port))?;
 
-        // Si secure, activer TLS (simplifié ici)
+        // If secure, enable TLS (simplified here)
         // if self.secure {
         //     ftp = ftp.into_secure(TlsConnector::new()?, host)?;
         // }
@@ -514,9 +514,9 @@ impl ProtocolClient for FtpClient {
 }
 ```
 
-#### 2.3 Implémenter pour SFTP
+#### 2.3 Implement for SFTP
 
-**Fichier:** `src/protocol/sftp.rs`
+**File:** `src/protocol/sftp.rs`
 
 ```rust
 use ssh2::{Session, Sftp, Error as SshError};
@@ -525,10 +525,10 @@ use std::path::Path;
 use crate::protocol::ProtocolClient;
 use crate::listing::FileEntry;
 
-/// Client SFTP
+/// SFTP client
 pub struct SftpClient;
 
-/// Connexion SFTP (Session + Sftp subsystem)
+/// SFTP connection (Session + Sftp subsystem)
 pub struct SftpConnection {
     pub session: Session,
     pub sftp: Sftp,
@@ -573,8 +573,8 @@ impl ProtocolClient for SftpClient {
     }
 
     fn is_connection_error(error: &Self::Error) -> bool {
-        // SSH errors sont souvent des erreurs de connexion
-        true // Simplifié - pourrait être plus granulaire
+        // SSH errors are often connection errors
+        true // Simplified - could be more granular
     }
 
     fn list_directory(
@@ -620,7 +620,7 @@ impl ProtocolClient for SftpClient {
         conn: &mut Self::Connection,
         path: &str,
     ) -> Result<(), Self::Error> {
-        // SFTP n'a pas de "cwd", on valide juste que le path existe
+        // SFTP doesn't have "cwd", just validate that the path exists
         conn.sftp.stat(Path::new(path))?;
         Ok(())
     }
@@ -675,17 +675,17 @@ impl ProtocolClient for SftpClient {
 }
 ```
 
-#### 2.4 Structure des Modules
+#### 2.4 Module Structure
 
 ```
 src/
 ├── protocol/
-│   ├── mod.rs          # Trait ProtocolClient + exports
-│   ├── ftp.rs          # Implémentation FtpClient
-│   └── sftp.rs         # Implémentation SftpClient
+│   ├── mod.rs          # ProtocolClient trait + exports
+│   ├── ftp.rs          # FtpClient implementation
+│   └── sftp.rs         # SftpClient implementation
 ```
 
-**Fichier:** `src/protocol/mod.rs`
+**File:** `src/protocol/mod.rs`
 
 ```rust
 mod ftp;
@@ -694,20 +694,20 @@ mod sftp;
 pub use ftp::FtpClient;
 pub use sftp::{SftpClient, SftpConnection};
 
-// Le trait et sa documentation
+// The trait and its documentation
 pub trait ProtocolClient: Send + Sync {
-    // ... (voir 2.1)
+    // ... (see 2.1)
 }
 ```
 
-### Macro de Retry Unifiée
+### Unified Retry Macro
 
-**Dans:** `src/protocol/mod.rs`
+**In:** `src/protocol/mod.rs`
 
 ```rust
-/// Macro pour réessayer une opération en cas d'erreur de connexion
+/// Macro to retry an operation on connection error
 ///
-/// Utilise le trait ProtocolClient pour détecter et gérer les erreurs de connexion
+/// Uses the ProtocolClient trait to detect and handle connection errors
 #[macro_export]
 macro_rules! protocol_retry {
     ($client:expr, $conn:expr, $host:expr, $port:expr, $user:expr, $pass:expr, $operation:expr) => {{
@@ -729,7 +729,7 @@ macro_rules! protocol_retry {
 }
 ```
 
-### Tests de Validation
+### Validation Tests
 
 ```rust
 #[cfg(test)]
@@ -738,85 +738,85 @@ mod tests {
 
     #[test]
     fn test_ftp_trait_object() {
-        // Vérifier que le trait est object-safe
+        // Verify that the trait is object-safe
         let _client: Box<dyn ProtocolClient<Error = FtpError, Connection = FtpStream>>
             = Box::new(FtpClient::new(false));
     }
 
-    // Tests d'intégration avec serveur de test
+    // Integration tests with test server
     #[test]
-    #[ignore] // Nécessite serveur FTP
+    #[ignore] // Requires FTP server
     fn test_ftp_connect() {
-        // Test avec test.rebex.net
+        // Test with test.rebex.net
     }
 }
 ```
 
-### Checklist Phase 2
+### Phase 2 Checklist
 
-- [ ] Créer `src/protocol/mod.rs` avec trait
-- [ ] Créer `src/protocol/ftp.rs` avec implémentation
-- [ ] Créer `src/protocol/sftp.rs` avec implémentation
-- [ ] Ajouter macro `protocol_retry!`
-- [ ] Compiler et vérifier les types
-- [ ] Tests unitaires du trait
-- [ ] Tests d'intégration (optionnel)
-- [ ] Documentation du trait
+- [ ] Create `src/protocol/mod.rs` with trait
+- [ ] Create `src/protocol/ftp.rs` with implementation
+- [ ] Create `src/protocol/sftp.rs` with implementation
+- [ ] Add `protocol_retry!` macro
+- [ ] Compile and verify types
+- [ ] Unit tests for trait
+- [ ] Integration tests (optional)
+- [ ] Trait documentation
 - [ ] Commit: "feat: add ProtocolClient trait abstraction"
 
-### Résultats Attendus
+### Expected Results
 
-- ✅ Trait `ProtocolClient` fonctionnel
-- ✅ Implémentations FTP et SFTP complètes
-- ✅ Fondation pour Phases 3 & 4
-- ✅ ~200 lignes de nouveau code (investissement)
-- ✅ Pas encore de réduction (payoff dans phases suivantes)
+- ✅ Functional `ProtocolClient` trait
+- ✅ Complete FTP and SFTP implementations
+- ✅ Foundation for Phases 3 & 4
+- ✅ ~200 lines of new code (investment)
+- ✅ No reduction yet (payoff in subsequent phases)
 
 ---
 
 ## ⭐⭐⭐ Phase 3: Transfer Protocol (Isolation)
 
-**Durée:** 2-3 jours
-**Impact:** ~700 lignes éliminées
-**Risque:** MOYEN
-**Priorité:** ⭐⭐⭐ (MOYENNE - Avant REPL)
+**Duration:** 2-3 days
+**Impact:** ~700 lines eliminated
+**Risk:** MEDIUM
+**Priority:** ⭐⭐⭐ (MEDIUM - Before REPL)
 
-### Objectif
+### Objective
 
-Unifier la logique de transfert de fichiers (download/upload, foreground/background, batch) en utilisant une abstraction de protocole de transfert.
+Unify file transfer logic (download/upload, foreground/background, batch) using a transfer protocol abstraction.
 
-### Philosophie
+### Philosophy
 
-Inspirée de `refactor_gemini.md` (transferts d'abord car moins couplés) avec les détails techniques de `refactor_claude.md`.
+Inspired by `refactor_gemini.md` (transfers first as they're less coupled) with technical details from `refactor_claude.md`.
 
 ### Architecture
 
-#### 3.1 Trait de Transfert
+#### 3.1 Transfer Trait
 
-**Fichier:** `src/transfer/protocol.rs`
+**File:** `src/transfer/protocol.rs`
 
 ```rust
 use std::io::{Read, Write};
 use std::error::Error;
 
-/// Trait pour abstraire les opérations de transfert de fichiers
+/// Trait to abstract file transfer operations
 ///
-/// Ce trait se concentre uniquement sur la lecture/écriture de fichiers distants,
-/// permettant d'unifier la logique de transfert indépendamment du protocole.
+/// This trait focuses solely on reading/writing remote files,
+/// allowing unified transfer logic independent of protocol.
 pub trait TransferProtocol: Send + Sync + 'static {
-    /// Type de connexion
+    /// Connection type
     type Connection: Send;
 
-    /// Type de lecteur pour fichiers distants
+    /// Reader type for remote files
     type Reader: Read + Send;
 
-    /// Type d'écrivain pour fichiers distants
+    /// Writer type for remote files
     type Writer: Write + Send;
 
-    /// Type d'erreur
+    /// Error type
     type Error: Error + Send + Sync + 'static;
 
-    /// Établit une connexion pour transfert
+    /// Establishes a connection for transfer
     fn connect(
         &self,
         host: &str,
@@ -825,16 +825,16 @@ pub trait TransferProtocol: Send + Sync + 'static {
         password: &str,
     ) -> Result<Self::Connection, Self::Error>;
 
-    /// Ouvre un fichier distant en lecture
+    /// Opens a remote file for reading
     fn open_remote_for_read(
         &self,
         conn: &Self::Connection,
         remote_path: &str,
     ) -> Result<Self::Reader, Self::Error>;
 
-    /// Ouvre un fichier distant en écriture
+    /// Opens a remote file for writing
     ///
-    /// Si `resume` est true et le fichier existe, reprend à partir de la position actuelle
+    /// If `resume` is true and file exists, resumes from current position
     fn open_remote_for_write(
         &self,
         conn: &Self::Connection,
@@ -842,28 +842,28 @@ pub trait TransferProtocol: Send + Sync + 'static {
         resume: bool,
     ) -> Result<Self::Writer, Self::Error>;
 
-    /// Retourne la taille d'un fichier distant (pour progression)
+    /// Returns size of a remote file (for progress)
     fn get_file_size(
         &self,
         conn: &Self::Connection,
         remote_path: &str,
     ) -> Result<Option<u64>, Self::Error>;
 
-    /// Ferme la connexion proprement
+    /// Closes connection properly
     fn disconnect(&self, conn: Self::Connection) -> Result<(), Self::Error>;
 }
 ```
 
-#### 3.2 Implémentation FTP
+#### 3.2 FTP Implementation
 
-**Fichier:** `src/transfer/ftp.rs`
+**File:** `src/transfer/ftp.rs`
 
 ```rust
 use suppaftp::{FtpStream, FtpError};
 use std::io::{Read, Write};
 use crate::transfer::protocol::TransferProtocol;
 
-/// Protocole de transfert FTP
+/// FTP transfer protocol
 #[derive(Clone)]
 pub struct FtpTransferProtocol {
     secure: bool,
@@ -875,10 +875,10 @@ impl FtpTransferProtocol {
     }
 }
 
-/// Wrapper pour lecture FTP avec gestion de la closure
+/// Wrapper for FTP reading with closure handling
 pub struct FtpReader {
-    // L'implémentation exacte dépend de l'API suppaftp
-    // Peut nécessiter un buffer ou un wrapper
+    // Exact implementation depends on suppaftp API
+    // May require a buffer or wrapper
     inner: Box<dyn Read + Send>,
 }
 
@@ -888,7 +888,7 @@ impl Read for FtpReader {
     }
 }
 
-/// Wrapper pour écriture FTP
+/// Wrapper for FTP writing
 pub struct FtpWriter {
     inner: Box<dyn Write + Send>,
 }
@@ -926,10 +926,10 @@ impl TransferProtocol for FtpTransferProtocol {
         conn: &Self::Connection,
         remote_path: &str,
     ) -> Result<Self::Reader, Self::Error> {
-        // Note: L'API FTP utilise une closure, donc cette implémentation
-        // devra être adaptée selon la version de suppaftp
-        // Ceci est un pseudocode
-        todo!("Adapter selon l'API FTP - voir ftp_transfer.rs actuel")
+        // Note: FTP API uses a closure, so this implementation
+        // will need to be adapted based on suppaftp version
+        // This is pseudocode
+        todo!("Adapt based on FTP API - see current ftp_transfer.rs")
     }
 
     fn open_remote_for_write(
@@ -938,7 +938,7 @@ impl TransferProtocol for FtpTransferProtocol {
         remote_path: &str,
         resume: bool,
     ) -> Result<Self::Writer, Self::Error> {
-        todo!("Adapter selon l'API FTP - voir ftp_transfer.rs actuel")
+        todo!("Adapt based on FTP API - see current ftp_transfer.rs")
     }
 
     fn get_file_size(
@@ -958,9 +958,9 @@ impl TransferProtocol for FtpTransferProtocol {
 }
 ```
 
-#### 3.3 Implémentation SFTP
+#### 3.3 SFTP Implementation
 
-**Fichier:** `src/transfer/sftp.rs`
+**File:** `src/transfer/sftp.rs`
 
 ```rust
 use ssh2::{Session, Sftp, Error as SshError, File};
@@ -969,11 +969,11 @@ use std::net::TcpStream;
 use std::path::Path;
 use crate::transfer::protocol::TransferProtocol;
 
-/// Protocole de transfert SFTP
+/// SFTP transfer protocol
 #[derive(Clone)]
 pub struct SftpTransferProtocol;
 
-/// Connexion SFTP pour transfert
+/// SFTP connection for transfer
 pub struct SftpTransferConnection {
     session: Session,
     sftp: Sftp,
@@ -1049,9 +1049,9 @@ impl TransferProtocol for SftpTransferProtocol {
 }
 ```
 
-#### 3.4 Fonctions de Transfert Génériques
+#### 3.4 Generic Transfer Functions
 
-**Fichier:** `src/transfer/common.rs`
+**File:** `src/transfer/common.rs`
 
 ```rust
 use std::io::{Read, Write};
@@ -1062,7 +1062,7 @@ use std::thread;
 use crate::transfer::protocol::TransferProtocol;
 use crate::transfer_manager::{TransferManager, TransferTask, TransferStatus};
 
-/// Télécharge un fichier en arrière-plan (générique pour tous protocoles)
+/// Downloads a file in background (generic for all protocols)
 pub fn background_download<P: TransferProtocol>(
     protocol: P,
     host: String,
@@ -1102,7 +1102,7 @@ pub fn background_download<P: TransferProtocol>(
     });
 }
 
-/// Effectue un téléchargement avec gestion de progression
+/// Performs a download with progress management
 fn perform_download<P: TransferProtocol>(
     protocol: &P,
     host: &str,
@@ -1122,7 +1122,7 @@ fn perform_download<P: TransferProtocol>(
     let mut total_bytes = 0u64;
 
     loop {
-        // Vérifier annulation
+        // Check cancellation
         {
             let task_lock = task.lock().unwrap();
             if task_lock.cancel_flag.load(Ordering::Relaxed) {
@@ -1130,7 +1130,7 @@ fn perform_download<P: TransferProtocol>(
             }
         }
 
-        // Lire et écrire
+        // Read and write
         let bytes_read = remote.read(&mut buffer)?;
         if bytes_read == 0 {
             break; // EOF
@@ -1139,7 +1139,7 @@ fn perform_download<P: TransferProtocol>(
         local.write_all(&buffer[..bytes_read])?;
         total_bytes += bytes_read as u64;
 
-        // Mettre à jour progression
+        // Update progress
         {
             let mut task_lock = task.lock().unwrap();
             task_lock.bytes_transferred = total_bytes;
@@ -1150,7 +1150,7 @@ fn perform_download<P: TransferProtocol>(
     Ok(())
 }
 
-/// Upload un fichier en arrière-plan (générique pour tous protocoles)
+/// Uploads a file in background (generic for all protocols)
 pub fn background_upload<P: TransferProtocol>(
     protocol: P,
     host: String,
@@ -1190,7 +1190,7 @@ pub fn background_upload<P: TransferProtocol>(
     });
 }
 
-/// Effectue un upload avec gestion de progression
+/// Performs an upload with progress management
 fn perform_upload<P: TransferProtocol>(
     protocol: &P,
     host: &str,
@@ -1209,7 +1209,7 @@ fn perform_upload<P: TransferProtocol>(
     let mut total_bytes = 0u64;
 
     loop {
-        // Vérifier annulation
+        // Check cancellation
         {
             let task_lock = task.lock().unwrap();
             if task_lock.cancel_flag.load(Ordering::Relaxed) {
@@ -1237,11 +1237,11 @@ fn perform_upload<P: TransferProtocol>(
 }
 ```
 
-#### 3.5 Refactoriser les Modules Existants
+#### 3.5 Refactor Existing Modules
 
-Au lieu de dupliquer la logique dans `ftp_transfer.rs` et `sftp_transfer.rs`, utiliser les fonctions génériques:
+Instead of duplicating logic in `ftp_transfer.rs` and `sftp_transfer.rs`, use the generic functions:
 
-**Dans:** `src/ftp_transfer.rs` (simplifié)
+**In:** `src/ftp_transfer.rs` (simplified)
 
 ```rust
 use crate::transfer::ftp::FtpTransferProtocol;
@@ -1281,10 +1281,10 @@ pub fn background_ftp_upload(
     );
 }
 
-// Idem pour batch transfers
+// Same for batch transfers
 ```
 
-**Dans:** `src/sftp_transfer.rs` (simplifié)
+**In:** `src/sftp_transfer.rs` (simplified)
 
 ```rust
 use crate::transfer::sftp::SftpTransferProtocol;
@@ -1307,65 +1307,65 @@ pub fn background_sftp_download(
     );
 }
 
-// Idem pour upload et batch
+// Same for upload and batch
 ```
 
-### Structure Finale Phase 3
+### Final Phase 3 Structure
 
 ```
 src/
 ├── transfer/
 │   ├── mod.rs          # Exports
-│   ├── protocol.rs     # Trait TransferProtocol
+│   ├── protocol.rs     # TransferProtocol trait
 │   ├── ftp.rs          # FtpTransferProtocol
 │   ├── sftp.rs         # SftpTransferProtocol
-│   └── common.rs       # Fonctions génériques
-├── ftp_transfer.rs     # Wrappers simplifiés (API publique)
-├── sftp_transfer.rs    # Wrappers simplifiés (API publique)
+│   └── common.rs       # Generic functions
+├── ftp_transfer.rs     # Simplified wrappers (public API)
+├── sftp_transfer.rs    # Simplified wrappers (public API)
 ```
 
-### Checklist Phase 3
+### Phase 3 Checklist
 
-- [ ] Créer `src/transfer/protocol.rs` avec trait
-- [ ] Créer `src/transfer/ftp.rs` (implémentation)
-- [ ] Créer `src/transfer/sftp.rs` (implémentation)
-- [ ] Créer `src/transfer/common.rs` (fonctions génériques)
-- [ ] Refactoriser `ftp_transfer.rs` pour utiliser `common.rs`
-- [ ] Refactoriser `sftp_transfer.rs` pour utiliser `common.rs`
-- [ ] Tests unitaires du trait
-- [ ] Tests d'intégration (transferts réels)
-- [ ] Vérifier compatibilité avec transferts foreground
+- [ ] Create `src/transfer/protocol.rs` with trait
+- [ ] Create `src/transfer/ftp.rs` (implementation)
+- [ ] Create `src/transfer/sftp.rs` (implementation)
+- [ ] Create `src/transfer/common.rs` (generic functions)
+- [ ] Refactor `ftp_transfer.rs` to use `common.rs`
+- [ ] Refactor `sftp_transfer.rs` to use `common.rs`
+- [ ] Unit tests for trait
+- [ ] Integration tests (actual transfers)
+- [ ] Verify compatibility with foreground transfers
 - [ ] Commit: "feat: unify transfer logic with TransferProtocol trait"
 
-### Résultats Attendus
+### Expected Results
 
-- ✅ ~400 lignes éliminées dans `ftp_transfer.rs`
-- ✅ ~400 lignes éliminées dans `sftp_transfer.rs`
-- ✅ +~300 lignes dans `transfer/` (nouveau code générique)
-- ✅ **Net: -500 lignes**
-- ✅ Logique de transfert unifiée
-- ✅ Ajout de nouveaux protocoles facilité
+- ✅ ~400 lines eliminated in `ftp_transfer.rs`
+- ✅ ~400 lines eliminated in `sftp_transfer.rs`
+- ✅ +~300 lines in `transfer/` (new generic code)
+- ✅ **Net: -500 lines**
+- ✅ Unified transfer logic
+- ✅ Easy addition of new protocols
 
 ---
 
-## ⭐⭐⭐⭐ Phase 4: REPL Unifié (Consolidation)
+## ⭐⭐⭐⭐ Phase 4: Unified REPL (Consolidation)
 
-**Durée:** 3-5 jours
-**Impact:** ~1,000 lignes éliminées
-**Risque:** ÉLEVÉ
-**Priorité:** ⭐⭐ (MOYENNE - Dernière étape majeure)
+**Duration:** 3-5 days
+**Impact:** ~1,000 lines eliminated
+**Risk:** HIGH
+**Priority:** ⭐⭐ (MEDIUM - Final major step)
 
-### Objectif
+### Objective
 
-Créer une boucle REPL unique qui fonctionne avec n'importe quel protocole via le trait `ProtocolClient` créé en Phase 2.
+Create a single REPL loop that works with any protocol via the `ProtocolClient` trait created in Phase 2.
 
 ### Architecture
 
-Inspirée de `refactor_code.md` avec utilisation du trait de Phase 2.
+Inspired by `refactor_code.md` with Phase 2 trait usage.
 
-#### 4.1 Moteur REPL Générique
+#### 4.1 Generic REPL Engine
 
-**Fichier:** `src/repl.rs`
+**File:** `src/repl.rs`
 
 ```rust
 use std::sync::Arc;
@@ -1380,38 +1380,38 @@ use crate::command_handlers;
 use crate::listing::{print_simple, print_detailed, sort_entries, SortBy};
 use crate::bookmarks::Protocol;
 
-/// Moteur REPL générique fonctionnant avec n'importe quel protocole
+/// Generic REPL engine working with any protocol
 pub struct ReplEngine<P: ProtocolClient> {
-    /// Client de protocole (FTP, SFTP, etc.)
+    /// Protocol client (FTP, SFTP, etc.)
     protocol: P,
 
-    /// Connexion active
+    /// Active connection
     connection: P::Connection,
 
-    /// Informations de connexion (pour reconnexion)
+    /// Connection info (for reconnection)
     host: String,
     port: u16,
     user: String,
     password: String,
 
-    /// Type de protocole (pour bookmarks, etc.)
+    /// Protocol type (for bookmarks, etc.)
     protocol_type: Protocol,
 
-    /// Gestionnaire de transferts en arrière-plan
+    /// Background transfer manager
     transfer_manager: Arc<TransferManager>,
 
-    /// Répertoire de travail courant
+    /// Current working directory
     current_dir: String,
 
-    /// Éditeur rustyline avec historique
+    /// Rustyline editor with history
     editor: Editor<CommandCompleter>,
 
-    /// Mode verbose
+    /// Verbose mode
     verbose: bool,
 }
 
 impl<P: ProtocolClient> ReplEngine<P> {
-    /// Crée un nouveau moteur REPL
+    /// Creates a new REPL engine
     pub fn new(
         mut protocol: P,
         connection: P::Connection,
@@ -1424,16 +1424,16 @@ impl<P: ProtocolClient> ReplEngine<P> {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let transfer_manager = Arc::new(TransferManager::new());
 
-        // Récupérer le répertoire initial
+        // Get initial directory
         let current_dir = protocol
             .get_current_directory(&mut connection)
             .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
 
-        // Configurer rustyline
+        // Configure rustyline
         let mut editor = Editor::<CommandCompleter>::new()?;
         editor.set_helper(Some(CommandCompleter::new(protocol_type)));
 
-        // Charger historique
+        // Load history
         let history_file = format!(".rustyftp_{}_history", protocol_type.as_str());
         let _ = editor.load_history(&history_file);
 
@@ -1452,7 +1452,7 @@ impl<P: ProtocolClient> ReplEngine<P> {
         })
     }
 
-    /// Lance la boucle REPL principale
+    /// Launches the main REPL loop
     pub fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", format!("Connected to {} ({})", self.host, self.protocol_type.as_str()).green());
         println!("{}", format!("Current directory: {}", self.current_dir).cyan());
@@ -1475,9 +1475,9 @@ impl<P: ProtocolClient> ReplEngine<P> {
                         continue;
                     }
 
-                    // Dispatcher les commandes
+                    // Dispatch commands
                     if self.handle_command(&parts)? {
-                        break; // Commande quit
+                        break; // quit command
                     }
                 }
                 Err(ReadlineError::Interrupted) => {
@@ -1494,19 +1494,19 @@ impl<P: ProtocolClient> ReplEngine<P> {
             }
         }
 
-        // Sauvegarder historique
+        // Save history
         let history_file = format!(".rustyftp_{}_history", self.protocol_type.as_str());
         let _ = self.editor.save_history(&history_file);
 
         Ok(())
     }
 
-    /// Gère une commande et retourne true si on doit quitter
+    /// Handles a command and returns true if we should quit
     fn handle_command(&mut self, parts: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         let cmd = parts[0].as_str();
 
         match cmd {
-            // === Commandes locales (déjà extraites en Phase 1) ===
+            // === Local commands (already extracted in Phase 1) ===
             "jobs" => {
                 command_handlers::handle_jobs(parts, &self.transfer_manager);
             }
@@ -1549,7 +1549,7 @@ impl<P: ProtocolClient> ReplEngine<P> {
                 self.handle_help(parts);
             }
 
-            // === Commandes distantes (utilisent le trait) ===
+            // === Remote commands (use the trait) ===
             "ls" | "list" => {
                 self.handle_ls(parts)?;
             }
@@ -1578,7 +1578,7 @@ impl<P: ProtocolClient> ReplEngine<P> {
                 self.handle_rename(parts)?;
             }
 
-            // === Commandes de transfert ===
+            // === Transfer commands ===
             "get" | "download" => {
                 self.handle_get(parts)?;
             }
@@ -1604,13 +1604,13 @@ impl<P: ProtocolClient> ReplEngine<P> {
         Ok(false)
     }
 
-    /// Gère la commande 'ls'
+    /// Handles the 'ls' command
     fn handle_ls(&mut self, parts: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         let mut detailed = false;
         let mut sort_by = SortBy::Name;
         let mut path_arg = None;
 
-        // Parser les options
+        // Parse options
         for i in 1..parts.len() {
             match parts[i].as_str() {
                 "-l" => detailed = true,
@@ -1639,7 +1639,7 @@ impl<P: ProtocolClient> ReplEngine<P> {
         Ok(())
     }
 
-    /// Gère la commande 'pwd'
+    /// Handles the 'pwd' command
     fn handle_pwd(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let dir = self.protocol
             .get_current_directory(&mut self.connection)
@@ -1651,7 +1651,7 @@ impl<P: ProtocolClient> ReplEngine<P> {
         Ok(())
     }
 
-    /// Gère la commande 'cd'
+    /// Handles the 'cd' command
     fn handle_cd(&mut self, parts: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         validate_args!(parts, 2, "Usage: cd <directory>");
 
@@ -1661,7 +1661,7 @@ impl<P: ProtocolClient> ReplEngine<P> {
             .change_directory(&mut self.connection, path)
             .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
 
-        // Mettre à jour current_dir
+        // Update current_dir
         self.current_dir = self.protocol
             .get_current_directory(&mut self.connection)
             .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
@@ -1671,7 +1671,7 @@ impl<P: ProtocolClient> ReplEngine<P> {
         Ok(())
     }
 
-    /// Gère la commande 'mkdir'
+    /// Handles the 'mkdir' command
     fn handle_mkdir(&mut self, parts: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         validate_args!(parts, 2, "Usage: mkdir <directory>");
 
@@ -1686,7 +1686,7 @@ impl<P: ProtocolClient> ReplEngine<P> {
         Ok(())
     }
 
-    /// Gère la commande 'rmdir'
+    /// Handles the 'rmdir' command
     fn handle_rmdir(&mut self, parts: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         validate_args!(parts, 2, "Usage: rmdir <directory>");
 
@@ -1701,7 +1701,7 @@ impl<P: ProtocolClient> ReplEngine<P> {
         Ok(())
     }
 
-    /// Gère la commande 'delete'
+    /// Handles the 'delete' command
     fn handle_delete(&mut self, parts: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         validate_args!(parts, 2, "Usage: delete <file>");
 
@@ -1716,7 +1716,7 @@ impl<P: ProtocolClient> ReplEngine<P> {
         Ok(())
     }
 
-    /// Gère la commande 'rename'
+    /// Handles the 'rename' command
     fn handle_rename(&mut self, parts: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         validate_args!(parts, 3, "Usage: rename <source> <destination>");
 
@@ -1732,7 +1732,7 @@ impl<P: ProtocolClient> ReplEngine<P> {
         Ok(())
     }
 
-    /// Gère la commande 'help'
+    /// Handles the 'help' command
     fn handle_help(&self, parts: &[String]) {
         if parts.len() == 1 {
             crate::help::print_help(self.protocol_type);
@@ -1741,40 +1741,40 @@ impl<P: ProtocolClient> ReplEngine<P> {
         }
     }
 
-    /// Gère la commande 'get' (téléchargement)
+    /// Handles the 'get' command (download)
     fn handle_get(&mut self, parts: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-        // TODO: Implémenter avec TransferProtocol de Phase 3
-        // Pour l'instant, déléguer aux fonctions existantes
+        // TODO: Implement with Phase 3 TransferProtocol
+        // For now, delegate to existing functions
         eprintln!("get: Not yet refactored - use existing implementation");
         Ok(())
     }
 
-    /// Gère la commande 'put' (upload)
+    /// Handles the 'put' command (upload)
     fn handle_put(&mut self, parts: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-        // TODO: Implémenter avec TransferProtocol de Phase 3
+        // TODO: Implement with Phase 3 TransferProtocol
         eprintln!("put: Not yet refactored - use existing implementation");
         Ok(())
     }
 
-    /// Gère la commande 'mget' (téléchargement multiple)
+    /// Handles the 'mget' command (multiple download)
     fn handle_mget(&mut self, parts: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-        // TODO: Implémenter
+        // TODO: Implement
         eprintln!("mget: Not yet refactored - use existing implementation");
         Ok(())
     }
 
-    /// Gère la commande 'mput' (upload multiple)
+    /// Handles the 'mput' command (multiple upload)
     fn handle_mput(&mut self, parts: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-        // TODO: Implémenter
+        // TODO: Implement
         eprintln!("mput: Not yet refactored - use existing implementation");
         Ok(())
     }
 }
 ```
 
-#### 4.2 Utiliser le REPL dans main.rs
+#### 4.2 Use REPL in main.rs
 
-**Dans:** `src/main.rs`
+**In:** `src/main.rs`
 
 ```rust
 mod repl;
@@ -1844,23 +1844,23 @@ fn run_sftp_client(
 }
 ```
 
-#### 4.3 Intégration avec Phase 3 (Transferts)
+#### 4.3 Integration with Phase 3 (Transfers)
 
-Les commandes `get`, `put`, `mget`, `mput` doivent utiliser le `TransferProtocol` de Phase 3:
+The `get`, `put`, `mget`, `mput` commands must use the Phase 3 `TransferProtocol`:
 
 ```rust
 impl<P: ProtocolClient> ReplEngine<P> {
     fn handle_get(&mut self, parts: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         let (background, _) = check_background!(parts);
 
-        // Créer le TransferProtocol correspondant
-        // Note: Nécessite un mapping ProtocolClient -> TransferProtocol
-        // Peut être fait via un trait supplémentaire ou match sur type
+        // Create the corresponding TransferProtocol
+        // Note: Requires mapping ProtocolClient -> TransferProtocol
+        // Can be done via additional trait or type match
 
         if background {
-            // Utiliser background_download de Phase 3
+            // Use Phase 3 background_download
         } else {
-            // Transfert foreground avec barre de progression
+            // Foreground transfer with progress bar
         }
 
         Ok(())
@@ -1868,22 +1868,22 @@ impl<P: ProtocolClient> ReplEngine<P> {
 }
 ```
 
-### Défis et Solutions
+### Challenges and Solutions
 
-#### Défi 1: Mapping ProtocolClient ↔ TransferProtocol
+#### Challenge 1: ProtocolClient ↔ TransferProtocol Mapping
 
-**Solution:** Ajouter une méthode au trait `ProtocolClient`:
+**Solution:** Add a method to the `ProtocolClient` trait:
 
 ```rust
 pub trait ProtocolClient: Send + Sync {
-    // ... méthodes existantes ...
+    // ... existing methods ...
 
-    /// Retourne le TransferProtocol correspondant
+    /// Returns the corresponding TransferProtocol
     fn as_transfer_protocol(&self) -> Box<dyn TransferProtocol</* ... */>>;
 }
 ```
 
-Ou utiliser un enum wrapper:
+Or use an enum wrapper:
 
 ```rust
 pub enum AnyProtocol {
@@ -1901,9 +1901,9 @@ impl AnyProtocol {
 }
 ```
 
-#### Défi 2: Gestion d'erreurs hétérogènes
+#### Challenge 2: Heterogeneous Error Handling
 
-**Solution:** Utiliser `Box<dyn Error>` ou créer un type d'erreur unifié:
+**Solution:** Use `Box<dyn Error>` or create a unified error type:
 
 ```rust
 #[derive(Debug)]
@@ -1918,253 +1918,253 @@ impl std::error::Error for ProtocolError {}
 impl std::fmt::Display for ProtocolError { /* ... */ }
 ```
 
-### Checklist Phase 4
+### Phase 4 Checklist
 
-- [ ] Créer `src/repl.rs` avec `ReplEngine<P>`
-- [ ] Implémenter toutes les méthodes `handle_*`
-- [ ] Intégrer avec command handlers de Phase 1
-- [ ] Intégrer avec TransferProtocol de Phase 3
-- [ ] Adapter `main.rs` pour utiliser `ReplEngine`
-- [ ] Supprimer boucles REPL dupliquées dans `ftp_client.rs` et `sftp_client.rs`
-- [ ] Tests fonctionnels complets (FTP et SFTP)
-- [ ] Vérifier parité fonctionnelle à 100%
-- [ ] Tests de régression
-- [ ] Documentation du REPL générique
+- [ ] Create `src/repl.rs` with `ReplEngine<P>`
+- [ ] Implement all `handle_*` methods
+- [ ] Integrate with Phase 1 command handlers
+- [ ] Integrate with Phase 3 TransferProtocol
+- [ ] Adapt `main.rs` to use `ReplEngine`
+- [ ] Remove duplicate REPL loops in `ftp_client.rs` and `sftp_client.rs`
+- [ ] Complete functional tests (FTP and SFTP)
+- [ ] Verify 100% functional parity
+- [ ] Regression tests
+- [ ] Generic REPL documentation
 - [ ] Commit: "feat: unified REPL engine with ProtocolClient"
 
-### Résultats Attendus
+### Expected Results
 
-- ✅ ~700 lignes éliminées dans `ftp_client.rs`
-- ✅ ~700 lignes éliminées dans `sftp_client.rs`
-- ✅ +~400 lignes dans `repl.rs`
-- ✅ **Net: -1,000 lignes**
-- ✅ Boucle REPL unique
-- ✅ Ajout de protocoles trivial (implémenter le trait)
-- ✅ Code hautement testable
+- ✅ ~700 lines eliminated in `ftp_client.rs`
+- ✅ ~700 lines eliminated in `sftp_client.rs`
+- ✅ +~400 lines in `repl.rs`
+- ✅ **Net: -1,000 lines**
+- ✅ Single REPL loop
+- ✅ Trivial protocol addition (implement the trait)
+- ✅ Highly testable code
 
 ---
 
-## 📊 Bilan Global du Plan
+## 📊 Overall Plan Summary
 
-### Récapitulatif des Phases
+### Phase Recap
 
-| Phase | Durée | Lignes Créées | Lignes Éliminées | Net | Cumul Net |
-|-------|-------|---------------|------------------|-----|-----------|
-| **0** (Macros) | ✅ Fait | +28 | -40 | **-12** | **-12** |
+| Phase | Duration | Lines Created | Lines Eliminated | Net | Cumulative Net |
+|-------|----------|---------------|------------------|-----|----------------|
+| **0** (Macros) | ✅ Done | +28 | -40 | **-12** | **-12** |
 | **1** (Handlers) | 2-3h | +80 | -200 | **-120** | **-132** |
-| **2** (Protocol) | 1-2j | +200 | -0 | **+200** | **+68** |
-| **3** (Transfer) | 2-3j | +300 | -800 | **-500** | **-432** |
-| **4** (REPL) | 3-5j | +400 | -1400 | **-1000** | **-1432** |
-| **TOTAL** | **2-3 sem** | **+1008** | **-2440** | **-1432** | **-1432** |
+| **2** (Protocol) | 1-2d | +200 | -0 | **+200** | **+68** |
+| **3** (Transfer) | 2-3d | +300 | -800 | **-500** | **-432** |
+| **4** (REPL) | 3-5d | +400 | -1400 | **-1000** | **-1432** |
+| **TOTAL** | **2-3 weeks** | **+1008** | **-2440** | **-1432** | **-1432** |
 
-### Évolution de la Duplication
+### Duplication Evolution
 
 ```
-État Initial:        ~60-70% duplication (avant Phase 0)
-Après Phase 0:       ~10.5% duplication (macros)
-Après Phase 1:       ~9% duplication (command handlers)
-Après Phase 2:       ~9% duplication (fondation, pas de réduction)
-Après Phase 3:       ~5% duplication (transferts unifiés)
-Après Phase 4:       ~2-3% duplication (REPL unifié)
+Initial State:       ~60-70% duplication (before Phase 0)
+After Phase 0:       ~10.5% duplication (macros)
+After Phase 1:       ~9% duplication (command handlers)
+After Phase 2:       ~9% duplication (foundation, no reduction)
+After Phase 3:       ~5% duplication (unified transfers)
+After Phase 4:       ~2-3% duplication (unified REPL)
 ```
 
-### Architecture Finale
+### Final Architecture
 
 ```
 src/
-├── main.rs                 # Point d'entrée, utilise ReplEngine
-├── repl.rs                 # ⭐ NOUVEAU - Moteur REPL générique
-├── protocol/               # ⭐ NOUVEAU - Abstraction protocoles
-│   ├── mod.rs              # Trait ProtocolClient
-│   ├── ftp.rs              # Implémentation FTP
-│   └── sftp.rs             # Implémentation SFTP
-├── transfer/               # ⭐ NOUVEAU - Abstraction transferts
+├── main.rs                 # Entry point, uses ReplEngine
+├── repl.rs                 # ⭐ NEW - Generic REPL engine
+├── protocol/               # ⭐ NEW - Protocol abstraction
+│   ├── mod.rs              # ProtocolClient trait
+│   ├── ftp.rs              # FTP implementation
+│   └── sftp.rs             # SFTP implementation
+├── transfer/               # ⭐ NEW - Transfer abstraction
 │   ├── mod.rs              # Exports
-│   ├── protocol.rs         # Trait TransferProtocol
-│   ├── ftp.rs              # Implémentation transfert FTP
-│   ├── sftp.rs             # Implémentation transfert SFTP
-│   └── common.rs           # Fonctions génériques download/upload
-├── command_handlers.rs     # ⭐ NOUVEAU - Handlers communs
-├── command_helpers.rs      # ✅ EXISTANT (Phase 0) - Macros validation
-├── common.rs               # Utilitaires partagés
-├── listing.rs              # Affichage de fichiers
-├── transfer_manager.rs     # Gestion transferts arrière-plan
-├── bookmarks.rs            # Sauvegarde connexions
-├── help.rs                 # Documentation commandes
-├── ftp_client.rs           # 🗑️ DÉPRÉCIÉ (logique migrée vers repl.rs)
-├── sftp_client.rs          # 🗑️ DÉPRÉCIÉ (logique migrée vers repl.rs)
-├── ftp_transfer.rs         # Wrappers publics (API backwards-compatible)
-└── sftp_transfer.rs        # Wrappers publics (API backwards-compatible)
+│   ├── protocol.rs         # TransferProtocol trait
+│   ├── ftp.rs              # FTP transfer implementation
+│   ├── sftp.rs             # SFTP transfer implementation
+│   └── common.rs           # Generic download/upload functions
+├── command_handlers.rs     # ⭐ NEW - Common handlers
+├── command_helpers.rs      # ✅ EXISTING (Phase 0) - Validation macros
+├── common.rs               # Shared utilities
+├── listing.rs              # File display
+├── transfer_manager.rs     # Background transfer management
+├── bookmarks.rs            # Connection saving
+├── help.rs                 # Command documentation
+├── ftp_client.rs           # 🗑️ DEPRECATED (logic migrated to repl.rs)
+├── sftp_client.rs          # 🗑️ DEPRECATED (logic migrated to repl.rs)
+├── ftp_transfer.rs         # Public wrappers (backwards-compatible API)
+└── sftp_transfer.rs        # Public wrappers (backwards-compatible API)
 ```
 
 ---
 
-## 🎯 Stratégie d'Exécution
+## 🎯 Execution Strategy
 
-### Option A: Tout en Une Fois (2-3 semaines)
+### Option A: All at Once (2-3 weeks)
 
-**Avantages:**
-- ✅ Architecture finale cohérente
-- ✅ Pas de code à moitié refactorisé
-- ✅ Momentum maintenu
+**Advantages:**
+- ✅ Coherent final architecture
+- ✅ No half-refactored code
+- ✅ Maintained momentum
 
-**Inconvénients:**
-- ❌ Branche longue durée
-- ❌ Risque de conflits
-- ❌ Pas de ROI intermédiaire
+**Disadvantages:**
+- ❌ Long-lived branch
+- ❌ Risk of conflicts
+- ❌ No intermediate ROI
 
-**Recommandé pour:** Projet personnel ou petite équipe
+**Recommended for:** Personal project or small team
 
-### Option B: Phase par Phase (1 phase/semaine)
+### Option B: Phase by Phase (1 phase/week)
 
-**Avantages:**
-- ✅ Gains rapides visibles (Phase 1 dès semaine 1)
-- ✅ Possibilité de s'arrêter à tout moment
-- ✅ Feedback utilisateurs entre phases
-- ✅ Branches courtes, faciles à review
+**Advantages:**
+- ✅ Quick visible wins (Phase 1 from week 1)
+- ✅ Ability to stop at any time
+- ✅ User feedback between phases
+- ✅ Short branches, easy to review
 
-**Inconvénients:**
-- ❌ Plus long au total (~1 mois)
-- ❌ Peut perdre le contexte entre phases
+**Disadvantages:**
+- ❌ Longer total (~1 month)
+- ❌ May lose context between phases
 
-**Recommandé pour:** Projet avec utilisateurs actifs
+**Recommended for:** Project with active users
 
-### Option C: Hybride (Phases 1+2, puis 3+4)
+### Option C: Hybrid (Phases 1+2, then 3+4)
 
-**Sprint 1 (1 semaine):**
+**Sprint 1 (1 week):**
 - Phase 1 (command handlers) - 2-3h
-- Phase 2 (protocol trait) - 1-2j
-- **Résultat:** Fondation posée, -120 lignes
+- Phase 2 (protocol trait) - 1-2d
+- **Result:** Foundation laid, -120 lines
 
-**Sprint 2 (2 semaines):**
-- Phase 3 (transfer protocol) - 2-3j
-- Phase 4 (REPL unifié) - 3-5j
-- **Résultat:** Architecture complète, -1,500 lignes
+**Sprint 2 (2 weeks):**
+- Phase 3 (transfer protocol) - 2-3d
+- Phase 4 (unified REPL) - 3-5d
+- **Result:** Complete architecture, -1,500 lines
 
-**Recommandé pour:** Meilleur équilibre
-
----
-
-## ⚠️ Risques et Mitigation
-
-### Risques Techniques
-
-| Risque | Probabilité | Impact | Mitigation |
-|--------|-------------|--------|------------|
-| Régression fonctionnelle | MOYEN | ÉLEVÉ | Tests exhaustifs avant/après chaque phase |
-| Augmentation temps compilation | FAIBLE | MOYEN | Profiler avec `cargo build --timings` |
-| Complexité trait objects | MOYEN | MOYEN | Utiliser types concrets plutôt que `dyn` si possible |
-| Erreurs de type avec génériques | ÉLEVÉ | FAIBLE | Commencer par cas simples, compiler souvent |
-
-### Risques Projet
-
-| Risque | Probabilité | Impact | Mitigation |
-|--------|-------------|--------|------------|
-| Durée sous-estimée | ÉLEVÉ | MOYEN | Buffer 20% sur estimations |
-| Interruptions | MOYEN | ÉLEVÉ | Phases courtes, checkpoints clairs |
-| Perte de motivation | FAIBLE | ÉLEVÉ | Gains rapides en Phase 1 |
-| Abandonnement mi-parcours | FAIBLE | MOYEN | Chaque phase apporte de la valeur |
-
-### Plan de Rollback
-
-Si une phase échoue ou est trop complexe:
-
-**Phase 1:** Rollback trivial (supprimer `command_handlers.rs`)
-**Phase 2:** Garder le trait, ne pas l'utiliser encore
-**Phase 3:** Revenir aux fonctions de transfert actuelles
-**Phase 4:** Le plus risqué - garder boucles REPL séparées
+**Recommended for:** Best balance
 
 ---
 
-## ✅ Checklist Générale
+## ⚠️ Risks and Mitigation
 
-### Avant de Commencer
-- [ ] Lire entièrement ce plan
-- [ ] Créer branche `refactor/code-deduplication`
-- [ ] Sauvegarder état actuel (tag git)
-- [ ] Préparer tests de régression
-- [ ] Définir critères de succès
+### Technical Risks
 
-### Pendant le Refactoring
-- [ ] Compiler après chaque modification significative
-- [ ] Tester manuellement après chaque commande refactorisée
-- [ ] Commit atomiques avec messages clairs
-- [ ] Ne pas mélanger phases (une à la fois)
-- [ ] Documenter décisions architecturales
+| Risk | Probability | Impact | Mitigation |
+|------|-------------|--------|------------|
+| Functional regression | MEDIUM | HIGH | Exhaustive tests before/after each phase |
+| Increased compilation time | LOW | MEDIUM | Profile with `cargo build --timings` |
+| Trait object complexity | MEDIUM | MEDIUM | Use concrete types rather than `dyn` if possible |
+| Type errors with generics | HIGH | LOW | Start with simple cases, compile often |
 
-### Après Chaque Phase
-- [ ] Tous les tests passent
-- [ ] Compilation sans warnings
-- [ ] Tests manuels (FTP et SFTP)
-- [ ] Code review (si équipe)
-- [ ] Merge dans main (si phase stable)
+### Project Risks
 
-### À la Fin
-- [ ] Documentation mise à jour (README, CLAUDE.md)
-- [ ] Benchmarks de performance
-- [ ] Annonce des changements (si utilisateurs)
-- [ ] Célébrer ! 🎉
+| Risk | Probability | Impact | Mitigation |
+|------|-------------|--------|------------|
+| Underestimated duration | HIGH | MEDIUM | 20% buffer on estimates |
+| Interruptions | MEDIUM | HIGH | Short phases, clear checkpoints |
+| Loss of motivation | LOW | HIGH | Quick wins in Phase 1 |
+| Mid-course abandonment | LOW | MEDIUM | Each phase provides value |
+
+### Rollback Plan
+
+If a phase fails or is too complex:
+
+**Phase 1:** Trivial rollback (delete `command_handlers.rs`)
+**Phase 2:** Keep the trait, don't use it yet
+**Phase 3:** Revert to current transfer functions
+**Phase 4:** Most risky - keep separate REPL loops
 
 ---
 
-## 📚 Ressources et Références
+## ✅ General Checklist
 
-### Documentation Rust
+### Before Starting
+- [ ] Read this plan entirely
+- [ ] Create branch `refactor/code-deduplication`
+- [ ] Save current state (git tag)
+- [ ] Prepare regression tests
+- [ ] Define success criteria
+
+### During Refactoring
+- [ ] Compile after each significant modification
+- [ ] Manually test after each refactored command
+- [ ] Atomic commits with clear messages
+- [ ] Don't mix phases (one at a time)
+- [ ] Document architectural decisions
+
+### After Each Phase
+- [ ] All tests pass
+- [ ] Compilation without warnings
+- [ ] Manual tests (FTP and SFTP)
+- [ ] Code review (if team)
+- [ ] Merge into main (if phase is stable)
+
+### At the End
+- [ ] Documentation updated (README, CLAUDE.md)
+- [ ] Performance benchmarks
+- [ ] Announce changes (if users)
+- [ ] Celebrate! 🎉
+
+---
+
+## 📚 Resources and References
+
+### Rust Documentation
 - [Trait Objects](https://doc.rust-lang.org/book/ch17-02-trait-objects.html)
 - [Associated Types](https://doc.rust-lang.org/book/ch19-03-advanced-traits.html#specifying-placeholder-types-in-trait-definitions-with-associated-types)
 - [Generic Types](https://doc.rust-lang.org/book/ch10-00-generics.html)
 
-### Patterns de Design
+### Design Patterns
 - Strategy Pattern (via traits)
-- Template Method (REPL générique)
-- Adapter Pattern (wrappers FTP/SFTP)
+- Template Method (generic REPL)
+- Adapter Pattern (FTP/SFTP wrappers)
 
-### Rapports Source
-- `REFACTORING_2025-11-16_macros.md` - Phase 0 implémentée
-- `refactor_gemini.md` - Inspiration transferts d'abord
-- `refactor_claude.md` - Détails techniques traits
-- `refactor_code.md` - Analyse exhaustive
-- `refactor_comparison.md` - Comparaison des approches
+### Source Reports
+- `REFACTORING_2025-11-16_macros.md` - Phase 0 implemented
+- `refactor_gemini.md` - Inspiration for transfers first
+- `refactor_claude.md` - Technical trait details
+- `refactor_code.md` - Exhaustive analysis
+- `refactor_comparison.md` - Approach comparison
 
 ---
 
 ## 🎯 Conclusion
 
-Ce plan de refactoring représente la **synthèse optimale** des 4 stratégies analysées, combinant:
+This refactoring plan represents the **optimal synthesis** of the 4 analyzed strategies, combining:
 
-1. ✅ **Pragmatisme** - Gains rapides en Phase 1 (2-3h)
-2. ✅ **Fondation solide** - Traits bien conçus en Phase 2
-3. ✅ **Isolation d'abord** - Transferts avant REPL (Phase 3 avant 4)
-4. ✅ **Progressivité** - Chaque phase apporte de la valeur
-5. ✅ **Réversibilité** - Possibilité de s'arrêter à tout moment
+1. ✅ **Pragmatism** - Quick wins in Phase 1 (2-3h)
+2. ✅ **Solid foundation** - Well-designed traits in Phase 2
+3. ✅ **Isolation first** - Transfers before REPL (Phase 3 before 4)
+4. ✅ **Progressiveness** - Each phase provides value
+5. ✅ **Reversibility** - Ability to stop at any time
 
-### Résultats Attendus
+### Expected Results
 
-**Quantitatifs:**
-- 📉 -1,432 lignes nettes (-50% dans modules clients)
+**Quantitative:**
+- 📉 -1,432 net lines (-50% in client modules)
 - 📉 Duplication: 60-70% → 2-3%
-- ⏱️ Effort: 2-3 semaines
+- ⏱️ Effort: 2-3 weeks
 
-**Qualitatifs:**
-- 🎯 Architecture claire et maintenable
-- 🔌 Extensibilité (nouveaux protocoles triviaux)
-- 🧪 Testabilité (traits mockables)
-- 📚 Code plus lisible
-- 🚀 Onboarding facilité
+**Qualitative:**
+- 🎯 Clear and maintainable architecture
+- 🔌 Extensibility (trivial new protocols)
+- 🧪 Testability (mockable traits)
+- 📚 More readable code
+- 🚀 Easier onboarding
 
-### Prochaines Étapes
+### Next Steps
 
-1. **Immédiat:** Lire ce plan et préparer environnement
-2. **Semaine 1:** Phase 1 (gains rapides)
-3. **Semaine 1-2:** Phase 2 (fondation)
-4. **Semaine 2-3:** Phase 3 (transferts)
-5. **Semaine 3-4:** Phase 4 (REPL)
+1. **Immediate:** Read this plan and prepare environment
+2. **Week 1:** Phase 1 (quick wins)
+3. **Week 1-2:** Phase 2 (foundation)
+4. **Week 2-3:** Phase 3 (transfers)
+5. **Week 3-4:** Phase 4 (REPL)
 
-**Prêt à commencer ?** 🚀
+**Ready to start?** 🚀
 
 ---
 
-**Document créé le:** 2025-11-19
-**Auteur:** Claude Code (Sonnet 4.5)
-**Version:** 1.0 - Plan Final
-**Statut:** ✅ Prêt pour implémentation
+**Document created on:** 2025-11-19
+**Author:** Claude Code (Sonnet 4.5)
+**Version:** 1.0 - Final Plan
+**Status:** ✅ Ready for implementation
