@@ -107,7 +107,6 @@ fn perform_sftp_download(
         use std::io::Seek;
         remote.seek(std::io::SeekFrom::Start(resume_offset))?;
         std::fs::OpenOptions::new()
-            .write(true)
             .append(true)
             .open(local_file)?
     } else {

@@ -1,4 +1,4 @@
-/// Module for pattern matching and filtering files
+//! Module for pattern matching and filtering files
 
 /// Check if a filename matches a glob pattern
 /// Supports wildcards: * (any characters) and ? (single character)

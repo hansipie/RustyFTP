@@ -232,8 +232,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str, verbos
                         let mut sort_by = SortBy::Name;
                         let mut path_arg = None;
 
-                        for i in 1..parts.len() {
-                            let arg = &parts[i];
+                        for arg in parts.iter().skip(1) {
                             if arg.starts_with('-') {
                                 for ch in arg.chars().skip(1) {
                                     match ch {
@@ -477,12 +476,12 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str, verbos
                                                 // Check for ESC to cancel or Ctrl+B to background
                                                 match check_key_action() {
                                                     KeyAction::Cancel => {
-                                                        pb.finish_with_message(format!("Download cancelled by user"));
+                                                        pb.finish_with_message("Download cancelled by user".to_string());
                                                         cancelled = true;
                                                         break;
                                                     }
                                                     KeyAction::Background => {
-                                                        pb.finish_with_message(format!("Moving to background..."));
+                                                        pb.finish_with_message("Moving to background...".to_string());
                                                         backgrounded = true;
                                                         break;
                                                     }
@@ -625,12 +624,12 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str, verbos
                                                 // Check for ESC to cancel or Ctrl+B to background
                                                 match check_key_action() {
                                                     KeyAction::Cancel => {
-                                                        pb.finish_with_message(format!("Upload cancelled by user"));
+                                                        pb.finish_with_message("Upload cancelled by user".to_string());
                                                         cancelled = true;
                                                         break;
                                                     }
                                                     KeyAction::Background => {
-                                                        pb.finish_with_message(format!("Moving to background..."));
+                                                        pb.finish_with_message("Moving to background...".to_string());
                                                         backgrounded = true;
                                                         break;
                                                     }
@@ -812,7 +811,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str, verbos
                                 for (file_idx, remote_file) in matching_files.iter().enumerate() {
                                     if cancelled || backgrounded {
                                         if cancelled {
-                                            println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                            println!("{}", "Skipped remaining files due to cancellation".yellow());
                                         }
                                         break;
                                     }
@@ -1032,7 +1031,7 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str, verbos
                                 for (file_idx, local_file) in matching_files.iter().enumerate() {
                                     if cancelled || backgrounded {
                                         if cancelled {
-                                            println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                            println!("{}", "Skipped remaining files due to cancellation".yellow());
                                         }
                                         break;
                                     }
@@ -1310,11 +1309,9 @@ pub fn run_sftp_client(host: &str, port: u16, user: &str, password: &str, verbos
                         };
 
                         // Check if connection already exists
-                        if config.get_connection(conn_name).is_some() {
-                            if !confirm(&format!("Connection '{}' already exists. Overwrite?", conn_name)) {
-                                println!("{}", "Save cancelled.".yellow());
-                                continue;
-                            }
+                        if config.get_connection(conn_name).is_some() && !confirm(&format!("Connection '{}' already exists. Overwrite?", conn_name)) {
+                            println!("{}", "Save cancelled.".yellow());
+                            continue;
                         }
 
                         let connection = Connection {

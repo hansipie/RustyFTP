@@ -16,9 +16,9 @@ pub fn parse_command_line(input: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut current_arg = String::new();
     let mut in_quotes = false;
-    let mut chars = input.chars().peekable();
-    
-    while let Some(ch) = chars.next() {
+    let chars = input.chars();
+
+    for ch in chars {
         match ch {
             '"' => {
                 in_quotes = !in_quotes;
@@ -168,8 +168,8 @@ impl rustyline::completion::Completer for CommandCompleter {
                 let partial = &line_prefix[arg_start..];
 
                 // Check if the partial starts with a quote and strip it for matching
-                let (search_term, in_quotes, replacement_start) = if partial.starts_with('"') {
-                    (&partial[1..], true, arg_start + 1)
+                let (search_term, in_quotes, replacement_start) = if let Some(stripped) = partial.strip_prefix('"') {
+                    (stripped, true, arg_start + 1)
                 } else {
                     (partial, false, arg_start)
                 };
@@ -206,8 +206,8 @@ impl rustyline::completion::Completer for CommandCompleter {
                 let partial = &line_prefix[arg_start..];
 
                 // Check if the partial starts with a quote and strip it for matching
-                let (search_term, in_quotes, replacement_start) = if partial.starts_with('"') {
-                    (&partial[1..], true, arg_start + 1)
+                let (search_term, in_quotes, replacement_start) = if let Some(stripped) = partial.strip_prefix('"') {
+                    (stripped, true, arg_start + 1)
                 } else {
                     (partial, false, arg_start)
                 };
@@ -293,7 +293,7 @@ pub fn get_history_path() -> std::path::PathBuf {
 /// Ask for user confirmation (y/n)
 pub fn confirm(prompt: &str) -> bool {
     print!("{} ", format!("{} (y/n): ", prompt).yellow());
-    io::stdout().flush().unwrap();
+    let _ = io::stdout().flush();
 
     let mut input = String::new();
     if io::stdin().read_line(&mut input).is_ok() {
@@ -395,15 +395,13 @@ pub fn execute_lls(parts: &[&str]) -> Result<(), String> {
     let path = parts.get(1).copied().unwrap_or(".");
     match std::fs::read_dir(path) {
         Ok(entries) => {
-            for entry in entries {
-                if let Ok(entry) = entry {
-                    let path = entry.path();
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if path.is_dir() {
-                        println!("{}/", name.blue());
-                    } else {
-                        println!("{}", name);
-                    }
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if path.is_dir() {
+                    println!("{}/", name.blue());
+                } else {
+                    println!("{}", name);
                 }
             }
             Ok(())
@@ -525,10 +523,9 @@ pub fn create_simple_progress_bar(file_name: &str, file_size: Option<u64>) -> Pr
         let help_text = format!("{}", "- ESC to cancel or Ctrl+B to background".green());
         let template_str = format!("{{msg}} [{{bar:40.cyan/blue}}] {{bytes}}/{{total_bytes}} ({{eta}}) {}", help_text);
         
-        pb.set_style(ProgressStyle::default_bar()
-            .template(&template_str)
-            .unwrap()
-            .progress_chars("#>-"));
+        if let Ok(style) = ProgressStyle::default_bar().template(&template_str) {
+            pb.set_style(style.progress_chars("#>-"));
+        }
         pb.set_message(format!("Downloading {}", file_name));
         pb
     } else {
@@ -705,7 +702,7 @@ pub fn print_job_details(manager: &TransferManager, id: usize) {
             };
             println!("  {}", progress_bar);
         } else {
-            println!("  {}: {}", "Progress".bright_white(), "Unknown size");
+            println!("  {}: Unknown size", "Progress".bright_white());
         }
 
         if matches!(status, crate::transfer_manager::TransferStatus::Running) {
@@ -718,17 +715,27 @@ pub fn print_job_details(manager: &TransferManager, id: usize) {
         println!("{}", "─".repeat(60).dimmed());
         println!("  {}: {}", "Started".bright_white(), {
             use std::time::UNIX_EPOCH;
-            let duration = transfer.started_at.duration_since(UNIX_EPOCH).unwrap();
-            let secs = duration.as_secs();
-            format!("{}", chrono::DateTime::from_timestamp(secs as i64, 0).unwrap().format("%Y-%m-%d %H:%M:%S"))
+            if let Ok(duration) = transfer.started_at.duration_since(UNIX_EPOCH) {
+                let secs = duration.as_secs();
+                chrono::DateTime::from_timestamp(secs as i64, 0)
+                    .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+                    .unwrap_or_else(|| "Unknown".to_string())
+            } else {
+                "Unknown".to_string()
+            }
         });
 
         if let Some(completed) = transfer.completed_at {
             println!("  {}: {}", "Completed".bright_white(), {
                 use std::time::UNIX_EPOCH;
-                let duration = completed.duration_since(UNIX_EPOCH).unwrap();
-                let secs = duration.as_secs();
-                format!("{}", chrono::DateTime::from_timestamp(secs as i64, 0).unwrap().format("%Y-%m-%d %H:%M:%S"))
+                if let Ok(duration) = completed.duration_since(UNIX_EPOCH) {
+                    let secs = duration.as_secs();
+                    chrono::DateTime::from_timestamp(secs as i64, 0)
+                        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+                        .unwrap_or_else(|| "Unknown".to_string())
+                } else {
+                    "Unknown".to_string()
+                }
             });
         }
 
@@ -794,17 +801,27 @@ pub fn print_job_details(manager: &TransferManager, id: usize) {
         println!("{}", "─".repeat(60).dimmed());
         println!("  {}: {}", "Started".bright_white(), {
             use std::time::UNIX_EPOCH;
-            let duration = batch.started_at.duration_since(UNIX_EPOCH).unwrap();
-            let secs = duration.as_secs();
-            format!("{}", chrono::DateTime::from_timestamp(secs as i64, 0).unwrap().format("%Y-%m-%d %H:%M:%S"))
+            if let Ok(duration) = batch.started_at.duration_since(UNIX_EPOCH) {
+                let secs = duration.as_secs();
+                chrono::DateTime::from_timestamp(secs as i64, 0)
+                    .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+                    .unwrap_or_else(|| "Unknown".to_string())
+            } else {
+                "Unknown".to_string()
+            }
         });
 
         if let Some(completed) = batch.completed_at {
             println!("  {}: {}", "Completed".bright_white(), {
                 use std::time::UNIX_EPOCH;
-                let duration = completed.duration_since(UNIX_EPOCH).unwrap();
-                let secs = duration.as_secs();
-                format!("{}", chrono::DateTime::from_timestamp(secs as i64, 0).unwrap().format("%Y-%m-%d %H:%M:%S"))
+                if let Ok(duration) = completed.duration_since(UNIX_EPOCH) {
+                    let secs = duration.as_secs();
+                    chrono::DateTime::from_timestamp(secs as i64, 0)
+                        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+                        .unwrap_or_else(|| "Unknown".to_string())
+                } else {
+                    "Unknown".to_string()
+                }
             });
         }
 

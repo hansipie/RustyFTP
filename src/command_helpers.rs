@@ -1,4 +1,4 @@
-/// Helper macros for command parsing and validation
+//! Helper macros for command parsing and validation
 
 /// Validate command arguments length
 #[macro_export]

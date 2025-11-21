@@ -93,14 +93,13 @@ fn perform_ftp_download(
     let mut file = if resume_offset > 0 {
         // Resume mode: open in append mode
         std::fs::OpenOptions::new()
-            .write(true)
             .append(true)
             .open(local_file)
-            .map_err(|e| FtpError::ConnectionError(e))?
+            .map_err(FtpError::ConnectionError)?
     } else {
         // New transfer: create file
         std::fs::File::create(local_file)
-            .map_err(|e| FtpError::ConnectionError(e))?
+            .map_err(FtpError::ConnectionError)?
     };
 
     // Set REST position if resuming
@@ -411,7 +410,7 @@ fn download_single_file(
 ) -> Result<u64, Box<dyn std::error::Error>> {
     // Open/create local file for writing
     let mut file = std::fs::File::create(local_file)
-        .map_err(|e| FtpError::ConnectionError(e))?;
+        .map_err(FtpError::ConnectionError)?;
 
     let mut file_bytes = 0u64;
 

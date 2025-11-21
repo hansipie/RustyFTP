@@ -180,8 +180,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         let mut sort_by = SortBy::Name;
                         let mut path_arg = None;
 
-                        for i in 1..parts.len() {
-                            let arg = &parts[i];
+                        for arg in parts.iter().skip(1) {
                             if arg.starts_with('-') {
                                 for ch in arg.chars().skip(1) {
                                     match ch {
@@ -351,13 +350,13 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                     // Check for ESC to cancel or Ctrl+B to background
                                     match check_key_action() {
                                         KeyAction::Cancel => {
-                                            pb.finish_with_message(format!("Download cancelled by user"));
+                                            pb.finish_with_message("Download cancelled by user".to_string());
                                             return Err(FtpError::ConnectionError(
                                                 std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled by user")
                                             ));
                                         }
                                         KeyAction::Background => {
-                                            pb.finish_with_message(format!("Moving to background..."));
+                                            pb.finish_with_message("Moving to background...".to_string());
                                             return Err(FtpError::ConnectionError(
                                                 std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer moved to background")
                                             ));
@@ -522,14 +521,14 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                             // Check for ESC to cancel or Ctrl+B to background
                                             match check_key_action() {
                                                 KeyAction::Cancel => {
-                                                    self.pb.finish_with_message(format!("Upload cancelled by user"));
+                                                    self.pb.finish_with_message("Upload cancelled by user".to_string());
                                                     return Err(std::io::Error::new(
                                                         std::io::ErrorKind::Interrupted,
                                                         "Transfer cancelled by user"
                                                     ));
                                                 }
                                                 KeyAction::Background => {
-                                                    self.pb.finish_with_message(format!("Moving to background..."));
+                                                    self.pb.finish_with_message("Moving to background...".to_string());
                                                     return Err(std::io::Error::new(
                                                         std::io::ErrorKind::Interrupted,
                                                         "Transfer moved to background"
@@ -725,7 +724,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                 for (file_idx, remote_file) in matching_files.iter().enumerate() {
                                     if cancelled || backgrounded {
                                         if cancelled {
-                                            println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                            println!("{}", "Skipped remaining files due to cancellation".yellow());
                                         }
                                         break;
                                     }
@@ -751,7 +750,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                                                     ));
                                                 }
                                                 KeyAction::Background => {
-                                                    pb.abandon_with_message(format!("Moving to background..."));
+                                                    pb.abandon_with_message("Moving to background...".to_string());
                                                     bg_flag_clone.store(true, Ordering::Relaxed);
                                                     return Err(FtpError::ConnectionError(
                                                         std::io::Error::new(std::io::ErrorKind::Interrupted, "Moving to background")
@@ -1032,7 +1031,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         for (file_idx, (rel_path, full_path)) in matching_files.iter().enumerate() {
                             if cancelled || backgrounded {
                                 if cancelled {
-                                    println!("{}", format!("Skipped remaining files due to cancellation").yellow());
+                                    println!("{}", "Skipped remaining files due to cancellation".yellow());
                                 }
                                 break;
                             }
@@ -1352,11 +1351,9 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                         };
 
                         // Check if connection already exists
-                        if config.get_connection(conn_name).is_some() {
-                            if !confirm(&format!("Connection '{}' already exists. Overwrite?", conn_name)) {
-                                println!("{}", "Save cancelled.".yellow());
-                                continue;
-                            }
+                        if config.get_connection(conn_name).is_some() && !confirm(&format!("Connection '{}' already exists. Overwrite?", conn_name)) {
+                            println!("{}", "Save cancelled.".yellow());
+                            continue;
                         }
 
                         let connection = Connection {
