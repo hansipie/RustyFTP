@@ -279,8 +279,32 @@ pub fn print_ftp_command_help(command: &str) {
             println!("  List all saved connections:");
             println!("    rustyftp list-connections");
             println!();
-            println!("  Remove a connection:");
+            println!("{}", "SEE ALSO".bold());
+            println!("  delete-connection");
+        }
+        "delete-connection" => {
+            println!("{}", "delete-connection - Delete saved connection".bold());
+            println!();
+            println!("{}", "SYNOPSIS".bold());
+            println!("  delete-connection <name>");
+            println!();
+            println!("{}", "DESCRIPTION".bold());
+            println!("  Delete a previously saved connection from the configuration.");
+            println!("  This action requires confirmation before deleting.");
+            println!();
+            println!("{}", "PARAMETERS".bold());
+            println!("  <name>          Name of the connection to delete");
+            println!();
+            println!("{}", "EXAMPLES".bold());
+            println!("  delete-connection myserver");
+            println!("  delete-connection work");
+            println!();
+            println!("{}", "NOTE".bold());
+            println!("  You can also delete connections from the command line:");
             println!("    rustyftp remove-connection <name>");
+            println!();
+            println!("{}", "SEE ALSO".bold());
+            println!("  save-connection");
         }
         "quit" | "exit" | "bye" => {
             println!("{}", "quit - Exit the FTP client".bold());

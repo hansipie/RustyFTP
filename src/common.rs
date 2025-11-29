@@ -443,6 +443,7 @@ pub fn print_ftp_help() {
     println!();
     println!("{}", "  Connection management:".bright_cyan());
     println!("  save-connection <name> [desc] - Save current connection for quick access");
+    println!("  delete-connection <name>      - Delete a saved connection");
     println!();
     println!("{}", "  Other:".bright_cyan());
     println!("  verbose [on|off]        - Show or toggle verbose mode");
@@ -493,6 +494,7 @@ pub fn print_sftp_help() {
     println!();
     println!("{}", "  Connection management:".bright_cyan());
     println!("  save-connection <name> [desc] - Save current connection for quick access");
+    println!("  delete-connection <name>      - Delete a saved connection");
     println!();
     println!("{}", "  Other:".bright_cyan());
     println!("  verbose [on|off]        - Show or toggle verbose mode");

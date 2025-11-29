@@ -116,7 +116,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
         "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
         "get", "download", "put", "upload", "mget", "mput",
         "delete", "rm", "rename", "mv", "lcd", "lpwd", "lls",
-        "jobs", "cancel", "clear-jobs", "save-connection", "verbose", "quit", "exit", "bye",
+        "jobs", "cancel", "clear-jobs", "save-connection", "delete-connection", "verbose", "quit", "exit", "bye",
     ].into_iter().map(String::from).collect();
 
     let remote_commands = vec!["cd", "get", "download", "delete", "rm", "rename", "mv", "rmdir", "ls", "list"];
@@ -1376,6 +1376,50 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             }
                         }
                     }
+                    "delete-connection" => {
+                        use crate::bookmarks::ConnectionsConfig;
+                        use crate::common::confirm;
+
+                        if parts.len() < 2 {
+                            eprintln!("{}", "Usage: delete-connection <name>".red());
+                            continue;
+                        }
+
+                        let conn_name = &parts[1];
+
+                        let mut config = match ConnectionsConfig::load() {
+                            Ok(c) => c,
+                            Err(e) => {
+                                eprintln!("{}", format!("Error loading connections config: {}", e).red());
+                                continue;
+                            }
+                        };
+
+                        // Check if connection exists
+                        if config.get_connection(conn_name).is_none() {
+                            eprintln!("{}", format!("Connection '{}' not found", conn_name).red());
+                            continue;
+                        }
+
+                        // Confirm deletion
+                        if !confirm(&format!("Delete connection '{}'?", conn_name)) {
+                            println!("{}", "Deletion cancelled.".yellow());
+                            continue;
+                        }
+
+                        if config.remove_connection(conn_name) {
+                            match config.save() {
+                                Ok(_) => {
+                                    println!("{}", format!("✓ Connection '{}' deleted successfully", conn_name).green());
+                                }
+                                Err(e) => {
+                                    eprintln!("{}", format!("Error saving config: {}", e).red());
+                                }
+                            }
+                        } else {
+                            eprintln!("{}", format!("Failed to delete connection '{}'", conn_name).red());
+                        }
+                    }
                     "verbose" => {
                         if parts.len() < 2 {
                             let status = if crate::verbose::is_enabled() { "on" } else { "off" };
@@ -1407,7 +1451,7 @@ pub fn run_ftp_client(host: &str, port: u16, user: &str, password: &str, secure:
                             "help", "ls", "list", "pwd", "cd", "mkdir", "rmdir",
                             "get", "download", "put", "upload", "mget", "mput",
                             "delete", "rm", "rename", "mv", "lcd", "lpwd", "lls",
-                            "jobs", "cancel", "clear-jobs", "save-connection",
+                            "jobs", "cancel", "clear-jobs", "save-connection", "delete-connection",
                             "verbose", "quit", "exit", "bye",
                         ];
                         print_unknown_command(command, AVAILABLE_COMMANDS);
